@@ -21,6 +21,8 @@ export function CameraRig() {
 
   const activePanel = useLabStore((s) => s.activePanel);
   const panelArrived = useLabStore((s) => s.panelArrived);
+  const windowView = useLabStore((s) => s.windowView);
+  const setWindowView = useLabStore((s) => s.setWindowView);
   const introState = useLabStore((s) => s.introState);
   const reducedMotion = useLabStore((s) => s.reducedMotion);
   const setPanelArrived = useLabStore((s) => s.setPanelArrived);
@@ -34,7 +36,8 @@ export function CameraRig() {
   const targetFovRef = useRef(HOME_CAMERA.fov);
   const debugOverrideRef = useRef(false);
 
-  const canOrbit = introState === 'done' && activePanel === null;
+  const canOrbit = introState === 'done' && activePanel === null && !windowView;
+  const canPanWindow = introState === 'done' && windowView;
 
   // Place camera at intro close-up immediately on mount
   useEffect(() => {
@@ -70,10 +73,18 @@ export function CameraRig() {
     };
   }, [gl.domElement, canOrbit]);
 
-  // Press 'R' to reset POV smoothly back to home framing
+  // Press 'R' to reset POV smoothly back to home framing, 'Esc' exits windowView
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && windowView) {
+        setWindowView(false);
+        return;
+      }
       if (e.key.toLowerCase() === 'r' && introState === 'done' && !activePanel) {
+        if (windowView) {
+          setWindowView(false);
+          return;
+        }
         const ctrl = controlsRef.current;
         if (!ctrl) return;
         debugOverrideRef.current = false;
@@ -84,7 +95,7 @@ export function CameraRig() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [introState, activePanel, reducedMotion]);
+  }, [introState, activePanel, windowView, reducedMotion, setWindowView]);
 
   // Handle intro pull-back transition when introState becomes 'reveal'
   useEffect(() => {
@@ -124,7 +135,17 @@ export function CameraRig() {
       arriveTimerRef.current = null;
     }
 
-    if (activePanel) {
+    if (windowView) {
+      settledFramesRef.current = 0;
+      // First-person 360° panoramic lookout point OUTSIDE the penthouse!
+      // Looking -Z: entire Downtown Dallas skyline + flyovers + traffic
+      // Spinning 180° (+Z): giant cyber-tech "SR" Skyscraper with the glowing lab window on top!
+      ctrl.minDistance = 0.28;
+      ctrl.maxDistance = 0.32;
+      ctrl.smoothTime = reducedMotion ? 0.01 : 0.85;
+      ctrl.setLookAt(0, 4.4, -14.2, 0, 4.45, -14.5, !reducedMotion);
+      targetFovRef.current = 72;
+    } else if (activePanel) {
       const ws = WORKSTATION_BY_ID[activePanel];
       if (!ws) return;
       settledFramesRef.current = 0;
@@ -156,7 +177,7 @@ export function CameraRig() {
         window.clearTimeout(arriveTimerRef.current);
       }
     };
-  }, [activePanel, introState, reducedMotion, setPanelArrived]);
+  }, [activePanel, windowView, introState, reducedMotion, setPanelArrived]);
 
   // Smooth FOV lens push + dynamic room-wall boundary clamp during 360° orbit
   useFrame((_, delta) => {
@@ -226,22 +247,24 @@ export function CameraRig() {
       makeDefault
       enabled={introState === 'done'}
       mouseButtons={{
-        left: canOrbit ? ACTION_ROTATE : ACTION_NONE,
+        left: canOrbit || canPanWindow ? ACTION_ROTATE : ACTION_NONE,
         middle: ACTION_NONE,
         right: ACTION_NONE,
         wheel: canOrbit ? ACTION_DOLLY : ACTION_NONE,
       }}
       touches={{
-        one: canOrbit ? ACTION_TOUCH_ROTATE : ACTION_NONE,
+        one: canOrbit || canPanWindow ? ACTION_TOUCH_ROTATE : ACTION_NONE,
         two: canOrbit ? ACTION_TOUCH_DOLLY_ROTATE : ACTION_NONE,
         three: ACTION_NONE,
       }}
-      minDistance={canOrbit ? 3.35 : 1.5}
-      maxDistance={11.4}
-      minPolarAngle={Math.PI * 0.28}
-      maxPolarAngle={Math.PI * 0.56}
-      azimuthRotateSpeed={0.62}
-      polarRotateSpeed={0.5}
+      minDistance={canPanWindow ? 0.28 : canOrbit ? 3.35 : 1.5}
+      maxDistance={canPanWindow ? 0.32 : 11.4}
+      minAzimuthAngle={-Infinity}
+      maxAzimuthAngle={Infinity}
+      minPolarAngle={canPanWindow ? Math.PI * 0.22 : Math.PI * 0.28}
+      maxPolarAngle={canPanWindow ? Math.PI * 0.72 : Math.PI * 0.56}
+      azimuthRotateSpeed={canPanWindow ? -0.4 : 0.62}
+      polarRotateSpeed={canPanWindow ? -0.35 : 0.5}
       dollySpeed={0.65}
       draggingSmoothTime={0.14}
       smoothTime={0.65}

@@ -36,16 +36,18 @@ export function LabDoor() {
   const [isOpen, setIsOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const alarmActive = useLabStore((s) => s.alarmActive);
+  const doorAutoOpen = useLabStore((s) => s.doorAutoOpen);
   const reducedMotion = useLabStore((s) => s.reducedMotion);
 
   const leftLeafRef = useRef<THREE.Group>(null);
   const rightLeafRef = useRef<THREE.Group>(null);
   const openAmtRef = useRef(0);
 
+  const effectiveOpen = isOpen || doorAutoOpen;
   const hazardTex = useMemo(() => createDoorHazardTexture(), []);
 
   useFrame((_, delta) => {
-    const target = isOpen ? 1 : 0;
+    const target = effectiveOpen ? 1 : 0;
     const speed = reducedMotion ? 10 : 2.3;
     openAmtRef.current = THREE.MathUtils.lerp(
       openAmtRef.current,
@@ -59,7 +61,7 @@ export function LabDoor() {
     if (rightLeafRef.current) rightLeafRef.current.position.x = 0.84 + slide;
   });
 
-  const accent = alarmActive ? '#ff3444' : isOpen ? '#5cffb0' : hovered ? '#8ef8ff' : '#46e6ff';
+  const accent = alarmActive ? '#ff3444' : effectiveOpen ? '#5cffb0' : hovered ? '#8ef8ff' : '#46e6ff';
 
   const toggleDoor = (e: any) => {
     e.stopPropagation();
@@ -178,7 +180,7 @@ export function LabDoor() {
         anchorY="middle"
         color={accent}
       >
-        {isOpen ? 'AIRLOCK OPEN // CLICK TO SEAL' : 'CONTAINMENT ENTRY // CLICK TO OPEN'}
+        {effectiveOpen ? 'AIRLOCK OPEN // CLICK TO SEAL' : 'CONTAINMENT ENTRY // CLICK TO OPEN'}
         <meshBasicMaterial color={accent} toneMapped={false} />
       </Text>
 

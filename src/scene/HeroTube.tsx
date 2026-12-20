@@ -222,7 +222,7 @@ const crackFragmentShader = /* glsl */ `
     float distCenter = length(vec2(fract(vUv.x + 0.5) - 0.5, (vUv.y - 0.52) * 1.1));
     float radialProgress = 0.22 + uProgress * 0.95;
     float mask = smoothstep(radialProgress + 0.06, radialProgress - 0.08, distCenter);
-    const shimmer = 0.88 + 0.12 * sin(uTime * 18.0 + vUv.y * 24.0);
+    float shimmer = 0.88 + 0.12 * sin(uTime * 18.0 + vUv.y * 24.0);
     vec3 crackCol = mix(vec3(0.45, 0.85, 1.0), vec3(0.95, 0.98, 1.0), tex.r);
     gl_FragColor = vec4(crackCol * (1.28 * shimmer), tex.a * mask * min(1.0, uProgress * 2.4) * 0.78);
   }

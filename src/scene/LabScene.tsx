@@ -10,6 +10,8 @@ import { TubeLabels } from './TubeLabels';
 import { Workstation } from './Workstation';
 import { CameraRig } from './CameraRig';
 import { PostFX } from './PostFX';
+import { DallasSkyline } from './DallasSkyline';
+import { CyberTower } from './CyberTower';
 import { WORKSTATIONS } from '../sceneConfig';
 import { useLabStore } from '../store';
 
@@ -32,6 +34,7 @@ export function LabScene() {
   const debugOpen = useLabStore((s) => s.debugOpen);
   const alarmActive = useLabStore((s) => s.alarmActive);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const windowView = useLabStore((s) => s.windowView);
   const reducedMotion = useLabStore((s) => s.reducedMotion);
   const shakeGroupRef = useRef<THREE.Group>(null);
 
@@ -103,7 +106,14 @@ export function LabScene() {
       </Environment>
 
       <Suspense fallback={null}>
-        <group ref={shakeGroupRef} name="room-shake-root">
+        {/* Exterior Downtown Dallas skyline always visible (from inside window AND outside 360°!) */}
+        <DallasSkyline />
+
+        {/* Giant Cyber "SR" Skyscraper visible when looking behind you in outside window view */}
+        {windowView && <CyberTower />}
+
+        {/* Lab interior hides cleanly while outside viewing 360° Dallas + SR Skyscraper */}
+        <group ref={shakeGroupRef} name="room-shake-root" visible={!windowView}>
           <LabRoom />
           <LabScientists />
           <HeroTube tuning={tuning} />

@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Volume2, VolumeX, FileText, SlidersHorizontal, X } from 'lucide-react';
+import { Volume2, VolumeX, FileText, SlidersHorizontal, X, ArrowLeft } from 'lucide-react';
 import { useLabStore } from '../store';
 import { WORKSTATION_BY_ID } from '../sceneConfig';
 
 export function HUD() {
   const activePanel = useLabStore((s) => s.activePanel);
   const hoveredPanel = useLabStore((s) => s.hoveredPanel);
+  const hoveredWindow = useLabStore((s) => s.hoveredWindow);
+  const windowView = useLabStore((s) => s.windowView);
   const introState = useLabStore((s) => s.introState);
   const audioEnabled = useLabStore((s) => s.audioEnabled);
   const alarmActive = useLabStore((s) => s.alarmActive);
@@ -13,6 +15,7 @@ export function HUD() {
   const debugOpen = useLabStore((s) => s.debugOpen);
 
   const setActivePanel = useLabStore((s) => s.setActivePanel);
+  const setWindowView = useLabStore((s) => s.setWindowView);
   const setSimpleView = useLabStore((s) => s.setSimpleView);
   const toggleAudio = useLabStore((s) => s.toggleAudio);
   const setDebugOpen = useLabStore((s) => s.setDebugOpen);
@@ -25,7 +28,10 @@ export function HUD() {
         <button
           type="button"
           className="hud-brand"
-          onClick={() => setActivePanel(null)}
+          onClick={() => {
+            setWindowView(false);
+            setActivePanel(null);
+          }}
           aria-label="Return to lab home view"
         >
           <span className="hud-status-dot" aria-hidden="true" />
@@ -85,9 +91,39 @@ export function HUD() {
         )}
       </AnimatePresence>
 
-      {/* Hover label when pointing at a 3D hologram terminal */}
+      {/* Window lookout bar when viewing Downtown Dallas skyline */}
       <AnimatePresence>
-        {hoveredWs && !activePanel && !alarmActive && !overloadActive && (
+        {windowView && (
+          <motion.div
+            className="hover-tooltip"
+            style={{
+              pointerEvents: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14,
+              padding: '7px 14px',
+            }}
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.25 }}
+          >
+            <span>DOWNTOWN DALLAS, TX · NIGHT SKYLINE</span>
+            <button
+              type="button"
+              className="hud-btn"
+              onClick={() => setWindowView(false)}
+              style={{ padding: '4px 10px', fontSize: 10 }}
+            >
+              <ArrowLeft size={12} /> <span>Back to lab</span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Hover label when pointing at a 3D hologram terminal or back window */}
+      <AnimatePresence>
+        {(hoveredWs || hoveredWindow) && !activePanel && !windowView && !alarmActive && !overloadActive && (
           <motion.div
             className="hover-tooltip"
             initial={{ opacity: 0, y: -6 }}
@@ -95,7 +131,9 @@ export function HUD() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.16 }}
           >
-            {hoveredWs.tag} — CLICK TO OPEN
+            {hoveredWs
+              ? `${hoveredWs.tag} — CLICK TO OPEN`
+              : '[ DALLAS SKYLINE ] — CLICK TO LOOK OUTSIDE'}
           </motion.div>
         )}
       </AnimatePresence>
@@ -111,7 +149,9 @@ export function HUD() {
             transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
           >
             <div className="hud-hint">
-              [ DRAG TO LOOK AROUND · SCROLL TO ZOOM · CLICK A TERMINAL · R TO RESET ]
+              {windowView
+                ? '[ DRAG 360°: DALLAS SKYLINE & SR LAB TOWER BEHIND YOU · ESC OR R TO RETURN ]'
+                : '[ DRAG TO LOOK AROUND · SCROLL TO ZOOM · CLICK WINDOW OR TERMINAL · R TO RESET ]'}
             </div>
           </motion.div>
         )}

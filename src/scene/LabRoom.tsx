@@ -248,12 +248,15 @@ function DustParticles({ count = 160 }: { count?: number }) {
 export function LabRoom() {
   const alarmActive = useLabStore((s) => s.alarmActive);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const hoveredWindow = useLabStore((s) => s.hoveredWindow);
+  const windowView = useLabStore((s) => s.windowView);
+  const setHoveredWindow = useLabStore((s) => s.setHoveredWindow);
+  const setWindowView = useLabStore((s) => s.setWindowView);
   const isLowEnd = useLabStore((s) => s.isLowEnd);
   const reducedMotion = useLabStore((s) => s.reducedMotion);
 
   const hazardTex = useMemo(() => createHazardTexture(), []);
   const floorTex = useMemo(() => createFloorGrateTexture(), []);
-  const starTex = useMemo(() => createStarfieldTexture(), []);
 
   const warnLightsRef = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const ceilPanelMatsRef = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
@@ -266,9 +269,8 @@ export function LabRoom() {
     return () => {
       hazardTex.dispose();
       floorTex.dispose();
-      starTex.dispose();
     };
-  }, [hazardTex, floorTex, starTex]);
+  }, [hazardTex, floorTex]);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
@@ -501,63 +503,91 @@ export function LabRoom() {
         );
       })}
 
-      {/* === BACK WALL WITH LARGE ROUNDED VIEWPORT WINDOW === */}
+      {/* === BACK WALL WITH PANORAMIC DOWNTOWN DALLAS VIEWPORT WINDOW === */}
       <group position={[0, 0, ROOM.backZ]}>
-        {/* Backdrop starfield behind window */}
-        <mesh position={[0, 2.75, -0.55]}>
-          <planeGeometry args={[10.5, 4.2]} />
-          <meshBasicMaterial map={starTex} toneMapped={false} />
-        </mesh>
-
-        {/* Left & right solid wall wings framing window */}
-        <mesh position={[-6.2, ROOM.height / 2, 0]}>
-          <boxGeometry args={[6.2, ROOM.height, 0.6]} />
+        {/* Left & right solid wall wings framing wide panoramic window (8.6m opening) */}
+        <mesh position={[-6.85, ROOM.height / 2, 0]}>
+          <boxGeometry args={[5.1, ROOM.height, 0.6]} />
           <meshStandardMaterial color="#2d4356" roughness={0.5} metalness={0.4} />
         </mesh>
-        <mesh position={[6.2, ROOM.height / 2, 0]}>
-          <boxGeometry args={[6.2, ROOM.height, 0.6]} />
+        <mesh position={[6.85, ROOM.height / 2, 0]}>
+          <boxGeometry args={[5.1, ROOM.height, 0.6]} />
           <meshStandardMaterial color="#2d4356" roughness={0.5} metalness={0.4} />
         </mesh>
-        {/* Top & bottom beams framing viewport */}
-        <mesh position={[0, 4.82, 0]}>
-          <boxGeometry args={[7.4, 1.5, 0.68]} />
+        {/* Top & bottom beams framing panoramic viewport */}
+        <mesh position={[0, 4.98, 0]}>
+          <boxGeometry args={[8.8, 1.15, 0.68]} />
           <meshStandardMaterial color="#3c5368" roughness={0.44} metalness={0.45} />
         </mesh>
-        <mesh position={[0, 0.85, 0]}>
-          <boxGeometry args={[7.4, 1.7, 0.68]} />
+        <mesh position={[0, 0.7, 0]}>
+          <boxGeometry args={[8.8, 1.4, 0.68]} />
           <meshStandardMaterial color="#3c5368" roughness={0.44} metalness={0.45} />
         </mesh>
 
         {/* Angled bulkhead trim around viewport */}
-        {[-3.25, 3.25].map((wx) => (
-          <mesh key={wx} position={[wx, 2.85, 0.25]}>
-            <boxGeometry args={[0.38, 2.65, 0.5]} />
+        {[-4.3, 4.3].map((wx) => (
+          <mesh key={wx} position={[wx, 2.9, 0.25]}>
+            <boxGeometry args={[0.36, 3.05, 0.5]} />
             <meshStandardMaterial color="#4b647a" roughness={0.38} metalness={0.52} />
           </mesh>
         ))}
-        {/* Subtle glowing window rim */}
-        <mesh position={[0, 4.06, 0.36]}>
-          <boxGeometry args={[6.4, 0.045, 0.04]} />
-          <meshBasicMaterial color={accent} toneMapped={false} transparent opacity={0.75} />
+        {/* Glowing window rim (brightens softly on hover) */}
+        <mesh position={[0, 4.4, 0.36]}>
+          <boxGeometry args={[8.65, 0.055, 0.04]} />
+          <meshBasicMaterial
+            color={hoveredWindow && !windowView ? '#9df8ff' : accent}
+            toneMapped={false}
+            transparent
+            opacity={hoveredWindow ? 1 : 0.78}
+          />
         </mesh>
-        <mesh position={[0, 1.7, 0.36]}>
-          <boxGeometry args={[6.4, 0.045, 0.04]} />
-          <meshBasicMaterial color={accent} toneMapped={false} transparent opacity={0.75} />
+        <mesh position={[0, 1.41, 0.36]}>
+          <boxGeometry args={[8.65, 0.055, 0.04]} />
+          <meshBasicMaterial
+            color={hoveredWindow && !windowView ? '#9df8ff' : accent}
+            toneMapped={false}
+            transparent
+            opacity={hoveredWindow ? 1 : 0.78}
+          />
         </mesh>
 
-        {/* Subtle glowing vertical telemetry slits flanking back window (from uploaded image) */}
-        {[-4.35, -4.75, 4.35, 4.75].map((sx) => (
+        {/* Subtle glowing vertical telemetry slits flanking back window */}
+        {[-5.15, -5.55, 5.15, 5.55].map((sx) => (
           <mesh key={sx} position={[sx, 2.75, 0.34]}>
-            <boxGeometry args={[0.08, 1.85, 0.04]} />
+            <boxGeometry args={[0.08, 1.95, 0.04]} />
             <meshBasicMaterial color={accent} toneMapped={false} transparent opacity={0.52} />
           </mesh>
         ))}
 
         {/* Rear low console counter */}
-        <mesh position={[0, 0.55, 1.05]}>
-          <boxGeometry args={[4.4, 0.85, 0.9]} />
+        <mesh position={[0, 0.45, 1.05]}>
+          <boxGeometry args={[4.8, 0.65, 0.8]} />
           <meshStandardMaterial color="#233749" roughness={0.45} metalness={0.55} />
         </mesh>
+
+        {/* Interactive invisible click hitbox over the panoramic window */}
+        {!windowView && (
+          <mesh
+            position={[0, 2.9, 0.25]}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.delta > 6) return;
+              setWindowView(true);
+            }}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              setHoveredWindow(true);
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={() => {
+              setHoveredWindow(false);
+              document.body.style.cursor = 'grab';
+            }}
+          >
+            <planeGeometry args={[8.3, 2.9]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          </mesh>
+        )}
       </group>
 
       {/* === FRONT WALL WITH SLIDING AIRLOCK LAB DOOR === */}

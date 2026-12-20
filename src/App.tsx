@@ -159,7 +159,7 @@ export default function App() {
               position: HOME_CAMERA.position,
               fov: HOME_CAMERA.fov,
               near: 0.1,
-              far: 60,
+              far: 120,
             }}
             gl={{
               antialias: true,

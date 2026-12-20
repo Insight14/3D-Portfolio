@@ -14,9 +14,12 @@ interface LabStore {
   activePanel: PanelId | null;
   panelArrived: boolean;
   hoveredPanel: PanelId | null;
+  hoveredWindow: boolean;
+  windowView: boolean;
   introState: IntroState;
   simpleView: boolean;
   alarmActive: boolean;
+  doorAutoOpen: boolean;
   psychicPulse: number;
   overloadActive: boolean;
   overloadStartedAt: number;
@@ -29,10 +32,13 @@ interface LabStore {
   setActivePanel: (panel: PanelId | null, pushHash?: boolean) => void;
   setPanelArrived: (arrived: boolean) => void;
   setHoveredPanel: (panel: PanelId | null) => void;
+  setHoveredWindow: (hovered: boolean) => void;
+  setWindowView: (open: boolean) => void;
   setIntroState: (state: IntroState) => void;
   setSimpleView: (simple: boolean) => void;
   toggleAlarm: () => void;
   setAlarmActive: (active: boolean) => void;
+  setDoorAutoOpen: (open: boolean) => void;
   triggerPsychicPulse: () => void;
   registerTubeClick: () => void;
   endOverload: () => void;
@@ -62,9 +68,12 @@ export const useLabStore = create<LabStore>((set, get) => ({
   activePanel: null,
   panelArrived: false,
   hoveredPanel: null,
+  hoveredWindow: false,
+  windowView: false,
   introState: 'loading',
   simpleView: false,
   alarmActive: false,
+  doorAutoOpen: false,
   psychicPulse: 0,
   overloadActive: false,
   overloadStartedAt: 0,
@@ -78,6 +87,7 @@ export const useLabStore = create<LabStore>((set, get) => ({
     set({
       activePanel: panel,
       panelArrived: false,
+      ...(panel ? { windowView: false, hoveredWindow: false } : {}),
     });
     if (pushHash && typeof window !== 'undefined') {
       const targetHash = panel ? `#${panel}` : '';
@@ -92,10 +102,17 @@ export const useLabStore = create<LabStore>((set, get) => ({
   },
   setPanelArrived: (arrived) => set({ panelArrived: arrived }),
   setHoveredPanel: (panel) => set({ hoveredPanel: panel }),
+  setHoveredWindow: (hoveredWindow) => set({ hoveredWindow }),
+  setWindowView: (windowView) =>
+    set({
+      windowView,
+      ...(windowView ? { activePanel: null, panelArrived: false, hoveredWindow: false } : {}),
+    }),
   setIntroState: (introState) => set({ introState }),
   setSimpleView: (simpleView) => set({ simpleView }),
   toggleAlarm: () => set((s) => ({ alarmActive: !s.alarmActive })),
   setAlarmActive: (alarmActive) => set({ alarmActive }),
+  setDoorAutoOpen: (doorAutoOpen) => set({ doorAutoOpen }),
   triggerPsychicPulse: () => set({ psychicPulse: performance.now() }),
   registerTubeClick: () => {
     const now = performance.now();

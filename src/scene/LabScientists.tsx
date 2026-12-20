@@ -5,10 +5,16 @@ import { useLabStore } from '../store';
 
 type ScientistRole = 'tube-tablet' | 'tube-clipboard' | 'console-scan' | 'console-notes';
 
+interface Waypoint {
+  pos: [number, number, number];
+  lookAt: [number, number, number];
+  dwell: number; // seconds spent there
+  mode: 'observe' | 'chat' | 'tube-touch' | 'phone-exit' | 'phone-away' | 'phone-enter';
+}
+
 interface ScientistSpec {
   id: string;
   position: [number, number, number];
-  /** Target world point the NPC naturally faces (body Y rotation computed automatically) */
   lookAt: [number, number, number];
   role: ScientistRole;
   skin: string;
@@ -18,6 +24,12 @@ interface ScientistSpec {
   glasses?: boolean;
   heightScale?: number;
   phaseOffset: number;
+  /** Optional calm patrol/chat loop (leaves tube & home sightline clean) */
+  route?: Waypoint[];
+  /** Starts the loop after this initial delay (seconds) */
+  initialWait?: number;
+  /** Is this the NPC who walks out through the door on a phone call ~1/min? */
+  phoneWalker?: boolean;
 }
 
 const SCIENTISTS: ScientistSpec[] = [
@@ -33,6 +45,13 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 1.0,
     phaseOffset: 0.4,
+    initialWait: 14,
+    route: [
+      { pos: [-3.35, 0, 1.95], lookAt: [0, 2.25, 0], dwell: 16, mode: 'observe' },
+      { pos: [-0.28, 0, 1.66], lookAt: [0, 1.5, 0], dwell: 4.2, mode: 'tube-touch' },
+      { pos: [-3.35, 0, 1.95], lookAt: [0, 2.25, 0], dwell: 18, mode: 'observe' },
+      { pos: [-4.85, 0, -1.25], lookAt: [-5.85, 1.65, -1.75], dwell: 9, mode: 'chat' },
+    ],
   },
   {
     id: 'obs-mid-right',
@@ -46,6 +65,13 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: false,
     heightScale: 1.03,
     phaseOffset: 2.1,
+    initialWait: 20,
+    route: [
+      { pos: [3.2, 0, -2.65], lookAt: [0, 2.25, 0], dwell: 18, mode: 'observe' },
+      { pos: [4.85, 0, -1.85], lookAt: [5.85, 1.65, -1.85], dwell: 10, mode: 'chat' },
+      { pos: [3.2, 0, -2.65], lookAt: [0, 2.25, 0], dwell: 16, mode: 'observe' },
+      { pos: [3.65, 0, -5.2], lookAt: [5.9, 2.15, -7.8], dwell: 8, mode: 'observe' },
+    ],
   },
   {
     id: 'obs-back-left',
@@ -59,8 +85,14 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 0.96,
     phaseOffset: 3.9,
+    initialWait: 28,
+    route: [
+      { pos: [-3.3, 0, -4.65], lookAt: [0, 2.25, 0], dwell: 20, mode: 'observe' },
+      { pos: [-3.95, 0, -6.55], lookAt: [-4.65, 1.65, -7.05], dwell: 9, mode: 'chat' },
+    ],
   },
   {
+    // Calmly stands near airlock door; ~once per minute takes a phone call walking out through SECTOR 01!
     id: 'obs-airlock-right',
     position: [3.15, 0, 8.9],
     lookAt: [0, 2.25, 0],
@@ -72,6 +104,14 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 1.01,
     phaseOffset: 5.0,
+    phoneWalker: true,
+    initialWait: 46,
+    route: [
+      { pos: [3.15, 0, 8.9], lookAt: [0, 2.25, 0], dwell: 54, mode: 'observe' },
+      { pos: [0.0, 0, 11.4], lookAt: [0, 1.6, 15.0], dwell: 0.8, mode: 'phone-exit' },
+      { pos: [0.0, 0, 15.8], lookAt: [0, 1.6, 17.5], dwell: 5.5, mode: 'phone-away' },
+      { pos: [0.0, 0, 11.4], lookAt: [0, 2.25, 0], dwell: 0.6, mode: 'phone-enter' },
+    ],
   },
   {
     id: 'analyst-exp',
@@ -114,31 +154,54 @@ const SCIENTISTS: ScientistSpec[] = [
   },
 ];
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 function ScientistNPC({ spec }: { spec: ScientistSpec }) {
   const reducedMotion = useLabStore((s) => s.reducedMotion);
   const alarmActive = useLabStore((s) => s.alarmActive);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const setDoorAutoOpen = useLabStore((s) => s.setDoorAutoOpen);
+  const triggerPsychicPulse = useLabStore((s) => s.triggerPsychicPulse);
 
+  const rootRef = useRef<THREE.Group>(null);
   const upperBodyRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
+  const leftLegRef = useRef<THREE.Group>(null);
+  const rightLegRef = useRef<THREE.Group>(null);
+  const phoneRef = useRef<THREE.Mesh>(null);
   const panicBlendRef = useRef(0);
 
-  const dx = spec.lookAt[0] - spec.position[0];
-  const dz = spec.lookAt[2] - spec.position[2];
-  const facingYaw = Math.atan2(dx, dz);
+  // Walking & state machine refs (zero React re-renders per frame!)
+  const posRef = useRef(new THREE.Vector3(...spec.position));
+  const yawRef = useRef(
+    Math.atan2(spec.lookAt[0] - spec.position[0], spec.lookAt[2] - spec.position[2])
+  );
+  const routeIdxRef = useRef(0);
+  const dwellTimerRef = useRef(spec.initialWait ?? 10);
+  const isMovingRef = useRef(false);
+  const doorOpenedByMeRef = useRef(false);
+  // Tracks random 1/2/3 tube button presses on each tube-touch visit
+  const touchPulsesLeftRef = useRef(0);
+  const touchCooldownRef = useRef(0);
+  const touchInitializedRef = useRef(false);
 
   const isTablet = spec.role === 'tube-tablet';
   const isClipboard = spec.role === 'tube-clipboard' || spec.role === 'console-notes';
   const isTubeWatcher = spec.role === 'tube-tablet' || spec.role === 'tube-clipboard';
   const scale = spec.heightScale ?? 1;
 
-  useFrame(({ clock }, delta) => {
+  useFrame(({ clock }, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime + spec.phaseOffset;
     const speedMul = reducedMotion ? 0.12 : alarmActive ? 1.45 : 1.0;
 
-    // Smooth blend into frantic panic pose during 3-second overload!
+    // Panic override during 3-second psychic overload!
     panicBlendRef.current = THREE.MathUtils.lerp(
       panicBlendRef.current,
       overloadActive ? 1 : 0,
@@ -146,8 +209,115 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
     );
     const p = panicBlendRef.current;
 
+    let currentMode: Waypoint['mode'] = 'observe';
+    let walking = false;
+
+    // Advance calm waypoint patrol/chat/phone-call route
+    if (spec.route && spec.route.length > 0 && !reducedMotion && !overloadActive) {
+      const wp = spec.route[routeIdxRef.current];
+      currentMode = wp.mode;
+      const targetPos = new THREE.Vector3(...wp.pos);
+      const toTarget = targetPos.clone().sub(posRef.current);
+      toTarget.y = 0;
+      const dist = toTarget.length();
+
+      if (dist > 0.08) {
+        walking = true;
+        const walkSpeed = wp.mode.startsWith('phone') ? 1.38 : 1.05;
+        const step = Math.min(dist, walkSpeed * delta);
+        toTarget.normalize();
+        posRef.current.addScaledVector(toTarget, step);
+        const moveYaw = Math.atan2(toTarget.x, toTarget.z);
+        yawRef.current = lerpAngle(yawRef.current, moveYaw, Math.min(1, delta * 5.0));
+
+        // Open SECTOR 01 door automatically when phone-caller nears doorway
+        if (spec.phoneWalker && posRef.current.z > 10.6 && posRef.current.z < 15.2) {
+          if (!doorOpenedByMeRef.current) {
+            doorOpenedByMeRef.current = true;
+            setDoorAutoOpen(true);
+          }
+        }
+      } else {
+        // Arrived: face waypoint lookAt smoothly
+        const lookYaw = Math.atan2(
+          wp.lookAt[0] - posRef.current.x,
+          wp.lookAt[2] - posRef.current.z
+        );
+        yawRef.current = lerpAngle(yawRef.current, lookYaw, Math.min(1, delta * 3.8));
+
+        // Close door behind phone-caller once outside or back inside
+        if (spec.phoneWalker) {
+          if (wp.mode === 'phone-exit' && !doorOpenedByMeRef.current) {
+            doorOpenedByMeRef.current = true;
+            setDoorAutoOpen(true);
+          }
+          if ((wp.mode === 'phone-away' || wp.mode === 'observe') && doorOpenedByMeRef.current) {
+            doorOpenedByMeRef.current = false;
+            setDoorAutoOpen(false);
+          }
+        }
+
+        // Occasional tube button press / glass touch triggering 1, 2, or 3 random glow pulses!
+        if (wp.mode === 'tube-touch') {
+          if (!touchInitializedRef.current) {
+            touchInitializedRef.current = true;
+            touchPulsesLeftRef.current = 1 + Math.floor(Math.random() * 3); // 1, 2, or 3!
+            touchCooldownRef.current = 0.35;
+          }
+          if (touchPulsesLeftRef.current > 0) {
+            touchCooldownRef.current -= delta;
+            if (touchCooldownRef.current <= 0) {
+              triggerPsychicPulse();
+              touchPulsesLeftRef.current -= 1;
+              touchCooldownRef.current = 0.95 + Math.random() * 0.25;
+            }
+          }
+        }
+
+        dwellTimerRef.current -= delta;
+        if (dwellTimerRef.current <= 0) {
+          touchInitializedRef.current = false;
+          routeIdxRef.current = (routeIdxRef.current + 1) % spec.route.length;
+          dwellTimerRef.current = spec.route[routeIdxRef.current].dwell;
+        }
+      }
+    }
+
+    isMovingRef.current = walking;
+    const onPhone =
+      currentMode === 'phone-exit' || currentMode === 'phone-away' || currentMode === 'phone-enter';
+    const touchingTube = currentMode === 'tube-touch' && !walking;
+    const chatting = currentMode === 'chat' && !walking;
+
+    if (phoneRef.current) {
+      phoneRef.current.visible = onPhone && !overloadActive;
+    }
+
+    if (rootRef.current) {
+      rootRef.current.position.copy(posRef.current);
+      rootRef.current.rotation.y = yawRef.current;
+    }
+
+    // Leg swing stride when walking
+    const stride = walking && !overloadActive ? Math.sin(t * 6.5) * 0.42 : 0;
+    if (leftLegRef.current) {
+      leftLegRef.current.rotation.x = THREE.MathUtils.lerp(
+        leftLegRef.current.rotation.x,
+        stride,
+        Math.min(1, delta * 10)
+      );
+    }
+    if (rightLegRef.current) {
+      rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
+        rightLegRef.current.rotation.x,
+        -stride,
+        Math.min(1, delta * 10)
+      );
+    }
+
     if (upperBodyRef.current) {
-      const normalY = 0.96 + Math.sin(t * 1.15 * speedMul) * 0.008;
+      const strideBob = walking ? Math.abs(Math.sin(t * 6.5)) * 0.025 : 0;
+      const normalY = 0.96 + Math.sin(t * 1.15 * speedMul) * 0.008 + strideBob;
       const panicY = 0.91 + Math.abs(Math.sin(t * 16.0)) * 0.015;
       upperBodyRef.current.position.y = THREE.MathUtils.lerp(normalY, panicY, p);
       upperBodyRef.current.rotation.z = THREE.MathUtils.lerp(
@@ -156,7 +326,7 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
         p
       );
       upperBodyRef.current.rotation.x = THREE.MathUtils.lerp(
-        Math.sin(t * 0.5 * speedMul) * 0.012,
+        walking ? 0.04 : Math.sin(t * 0.5 * speedMul) * 0.012,
         0.18,
         p
       );
@@ -164,7 +334,20 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
 
     if (headRef.current) {
       let nx = 0, ny = 0, nz = 0;
-      if (isTubeWatcher) {
+      if (onPhone) {
+        nx = Math.sin(t * 1.2) * 0.07;
+        ny = Math.sin(t * 0.85) * 0.16;
+        nz = 0.08 + Math.sin(t * 1.1) * 0.05;
+      } else if (chatting) {
+        // Conversational nodding & subtle tilts
+        nx = Math.sin(t * 2.1) * 0.1;
+        ny = Math.sin(t * 0.9) * 0.14;
+        nz = Math.sin(t * 1.3) * 0.08;
+      } else if (walking) {
+        nx = -0.05;
+        ny = Math.sin(t * 1.1) * 0.08;
+        nz = 0;
+      } else if (isTubeWatcher) {
         const gazeCycle = Math.sin(t * 0.55 * speedMul);
         nx = alarmActive ? -0.18 : THREE.MathUtils.clamp(gazeCycle * 0.6 + 0.15, -0.22, 0.42);
         ny = Math.sin(t * 0.37 * speedMul) * 0.18;
@@ -174,87 +357,113 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
         ny = Math.sin(t * 0.52 * speedMul) * 0.24;
         nz = Math.sin(t * 0.41 * speedMul + 1.1) * 0.09;
       }
-      // Panic: frantic head shaking & ducking slightly
       headRef.current.rotation.x = THREE.MathUtils.lerp(nx, 0.12 + Math.sin(t * 15) * 0.06, p);
       headRef.current.rotation.y = THREE.MathUtils.lerp(ny, Math.sin(t * 18.0) * 0.35, p);
       headRef.current.rotation.z = THREE.MathUtils.lerp(nz, Math.cos(t * 14.0) * 0.12, p);
     }
 
     if (rightArmRef.current) {
-      const nx = isTubeWatcher ? -0.92 + Math.sin(t * 2.2 * speedMul) * 0.07 : -0.68 + Math.sin(t * 1.6 * speedMul) * 0.08;
-      const ny = isTubeWatcher ? 0.26 + Math.cos(t * 1.4 * speedMul) * 0.06 : 0.12 + Math.sin(t * 0.9 * speedMul) * 0.08;
-      // Panic: arm flung straight UP cradling the right side of the head!
-      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(nx, -2.65 + Math.sin(t * 20) * 0.08, p);
-      rightArmRef.current.rotation.y = THREE.MathUtils.lerp(ny, 0.0, p);
-      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(0, 0.48, p);
+      let rx = -0.68, ry = 0.12, rz = 0;
+      if (onPhone) {
+        // Hold phone up right beside ear!
+        rx = -2.15;
+        ry = -0.25;
+        rz = 0.36;
+      } else if (touchingTube) {
+        // Reach right arm forward to tap the front button / glass tube!
+        const tap = touchPulsesLeftRef.current > 0 ? Math.sin(t * 7.0) * 0.12 : 0;
+        rx = -1.55 + tap;
+        ry = 0.08;
+        rz = 0;
+      } else if (chatting) {
+        // Expressive conversational hand gesturing
+        rx = -1.05 + Math.sin(t * 3.1) * 0.22;
+        ry = 0.2 + Math.cos(t * 2.2) * 0.18;
+      } else if (walking) {
+        rx = stride * 0.65;
+        ry = 0;
+      } else if (isTubeWatcher) {
+        rx = -0.92 + Math.sin(t * 2.2 * speedMul) * 0.07;
+        ry = 0.26 + Math.cos(t * 1.4 * speedMul) * 0.06;
+      } else {
+        rx = -0.68 + Math.sin(t * 1.6 * speedMul) * 0.08;
+        ry = 0.12 + Math.sin(t * 0.9 * speedMul) * 0.08;
+      }
+      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rx, -2.65 + Math.sin(t * 20) * 0.08, p);
+      rightArmRef.current.rotation.y = THREE.MathUtils.lerp(ry, 0.0, p);
+      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rz, 0.48, p);
     }
 
     if (leftArmRef.current) {
-      const nx = isTablet || isClipboard ? -0.95 + Math.sin(t * 0.55 * speedMul) * 0.035 : -0.58 + Math.cos(t * 1.2 * speedMul) * 0.05;
-      const ny = isTablet || isClipboard ? -0.22 : -0.1;
-      // Panic: arm flung straight UP cradling the left side of the head!
-      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(nx, -2.65 + Math.cos(t * 21) * 0.08, p);
-      leftArmRef.current.rotation.y = THREE.MathUtils.lerp(ny, 0.0, p);
-      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(0, -0.48, p);
+      let lx = -0.58, ly = -0.1, lz = 0;
+      if (walking && !onPhone) {
+        lx = -stride * 0.6;
+        ly = 0;
+      } else if (isTablet || isClipboard) {
+        lx = -0.95 + Math.sin(t * 0.55 * speedMul) * 0.035;
+        ly = -0.22;
+      } else {
+        lx = -0.58 + Math.cos(t * 1.2 * speedMul) * 0.05;
+        ly = -0.1;
+      }
+      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(lx, -2.65 + Math.cos(t * 21) * 0.08, p);
+      leftArmRef.current.rotation.y = THREE.MathUtils.lerp(ly, 0.0, p);
+      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(lz, -0.48, p);
     }
   });
 
-  const screenColor = alarmActive ? '#ff4d5c' : '#46e6ff';
+  const screenColor = overloadActive ? '#b86eff' : alarmActive ? '#ff4d5c' : '#46e6ff';
 
   return (
-    <group
-      name={`scientist-${spec.id}`}
-      position={spec.position}
-      rotation={[0, facingYaw, 0]}
-      scale={scale}
-    >
-      {/* === LEGS & SHOES (grounded at y=0) === */}
-      {[-0.1, 0.1].map((lx) => (
-        <group key={lx} position={[lx, 0, 0]}>
-          {/* Shoe */}
-          <mesh position={[0, 0.045, 0.04]} castShadow>
-            <boxGeometry args={[0.11, 0.09, 0.22]} />
-            <meshStandardMaterial color="#18212b" roughness={0.62} />
-          </mesh>
-          {/* Trouser leg */}
-          <mesh position={[0, 0.45, 0]} castShadow>
-            <cylinderGeometry args={[0.072, 0.058, 0.78, 10]} />
-            <meshStandardMaterial color="#23303d" roughness={0.78} />
-          </mesh>
-        </group>
-      ))}
+    <group ref={rootRef} name={`scientist-${spec.id}`} position={spec.position} scale={scale}>
+      {/* === ARTICULATED LEGS & SHOES (pivot at hip y=0.82) === */}
+      <group ref={leftLegRef} position={[-0.1, 0.82, 0]}>
+        <mesh position={[0, -0.37, 0]} castShadow>
+          <cylinderGeometry args={[0.072, 0.058, 0.78, 10]} />
+          <meshStandardMaterial color="#23303d" roughness={0.78} />
+        </mesh>
+        <mesh position={[0, -0.775, 0.04]} castShadow>
+          <boxGeometry args={[0.11, 0.09, 0.22]} />
+          <meshStandardMaterial color="#18212b" roughness={0.62} />
+        </mesh>
+      </group>
+      <group ref={rightLegRef} position={[0.1, 0.82, 0]}>
+        <mesh position={[0, -0.37, 0]} castShadow>
+          <cylinderGeometry args={[0.072, 0.058, 0.78, 10]} />
+          <meshStandardMaterial color="#23303d" roughness={0.78} />
+        </mesh>
+        <mesh position={[0, -0.775, 0.04]} castShadow>
+          <boxGeometry args={[0.11, 0.09, 0.22]} />
+          <meshStandardMaterial color="#18212b" roughness={0.62} />
+        </mesh>
+      </group>
 
-      {/* Lower lab-coat skirt flare (blends smoothly into torso) */}
+      {/* Lower lab-coat skirt flare */}
       <mesh position={[0, 0.72, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.175, 0.23, 0.54, 16]} />
         <meshStandardMaterial color="#cfdce6" roughness={0.76} metalness={0.04} />
       </mesh>
 
-      {/* === UPPER BODY (breathing group) === */}
+      {/* === UPPER BODY === */}
       <group ref={upperBodyRef} position={[0, 0.96, 0]}>
-        {/* Tapered smooth lab coat torso */}
         <mesh position={[0, 0.24, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.205, 0.175, 0.5, 16]} />
           <meshStandardMaterial color="#d8e4ec" roughness={0.74} metalness={0.04} />
         </mesh>
-        {/* Rounded shoulders cap */}
         <mesh position={[0, 0.46, 0]} scale={[1.15, 0.55, 0.78]} castShadow>
           <sphereGeometry args={[0.195, 14, 10]} />
           <meshStandardMaterial color="#dce8f0" roughness={0.74} metalness={0.04} />
         </mesh>
-        {/* Inner dark shirt front (V-opening of lab coat) */}
         <mesh position={[0, 0.28, 0.168]}>
           <boxGeometry args={[0.1, 0.38, 0.03]} />
           <meshStandardMaterial color={spec.shirt} roughness={0.7} />
         </mesh>
-        {/* Coat lapel trims */}
         {[-0.072, 0.072].map((lx) => (
           <mesh key={lx} position={[lx, 0.33, 0.178]} rotation={[0, 0, lx > 0 ? -0.18 : 0.18]}>
             <boxGeometry args={[0.045, 0.28, 0.018]} />
             <meshStandardMaterial color="#edf4f8" roughness={0.72} />
           </mesh>
         ))}
-        {/* Glowing security ID badge clipped to coat */}
         <mesh position={[0.115, 0.33, 0.185]}>
           <boxGeometry args={[0.055, 0.074, 0.012]} />
           <meshStandardMaterial color="#182734" roughness={0.4} metalness={0.6} />
@@ -270,22 +479,18 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
           <meshStandardMaterial color={spec.skin} roughness={0.65} />
         </mesh>
         <group ref={headRef} position={[0, 0.67, 0]}>
-          {/* Head */}
           <mesh castShadow>
             <sphereGeometry args={[0.125, 16, 14]} />
             <meshStandardMaterial color={spec.skin} roughness={0.62} />
           </mesh>
-          {/* Stylized hair cap */}
           <mesh position={[0, 0.04, -0.02]} castShadow>
             <sphereGeometry args={[0.131, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
             <meshStandardMaterial color={spec.hair} roughness={0.82} />
           </mesh>
-          {/* Subtle back hair volume */}
           <mesh position={[0, 0.01, -0.078]}>
             <boxGeometry args={[0.19, 0.12, 0.09]} />
             <meshStandardMaterial color={spec.hair} roughness={0.82} />
           </mesh>
-          {/* Eyes / subtle glasses */}
           {spec.glasses ? (
             <group position={[0, 0.01, 0.12]}>
               <mesh position={[-0.046, 0, 0]}>
@@ -315,7 +520,7 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
           )}
         </group>
 
-        {/* === LEFT ARM (holds tablet or clipboard) === */}
+        {/* === LEFT ARM === */}
         <group ref={leftArmRef} position={[-0.24, 0.44, 0]}>
           <mesh position={[0, -0.17, 0]} castShadow>
             <cylinderGeometry args={[0.056, 0.048, 0.34, 10]} />
@@ -325,8 +530,6 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
             <sphereGeometry args={[0.046, 10, 10]} />
             <meshStandardMaterial color={spec.skin} roughness={0.62} />
           </mesh>
-
-          {/* Glowing sci-fi iPad / tablet gripped in hand */}
           {isTablet && (
             <group position={[0.16, -0.35, 0.04]} rotation={[-0.78, 0.28, 0.08]}>
               <mesh>
@@ -337,18 +540,9 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
                 <planeGeometry args={[0.21, 0.14]} />
                 <meshBasicMaterial color={screenColor} toneMapped={false} transparent opacity={0.82} />
               </mesh>
-              {/* Soft glow from tablet without blowing out white coat */}
-              <pointLight
-                position={[0, 0.05, 0.2]}
-                color={screenColor}
-                intensity={0.18}
-                distance={1.35}
-                decay={2}
-              />
+              <pointLight position={[0, 0.05, 0.2]} color={screenColor} intensity={0.18} distance={1.35} decay={2} />
             </group>
           )}
-
-          {/* Classic clipboard with note sheet */}
           {isClipboard && (
             <group position={[0.15, -0.35, 0.05]} rotation={[-0.82, 0.22, 0.06]}>
               <mesh>
@@ -367,7 +561,7 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
           )}
         </group>
 
-        {/* === RIGHT ARM (takes notes / taps tablet / operates terminal) === */}
+        {/* === RIGHT ARM (stylus or glowing phone!) === */}
         <group ref={rightArmRef} position={[0.24, 0.44, 0]}>
           <mesh position={[0, -0.17, 0]} castShadow>
             <cylinderGeometry args={[0.056, 0.048, 0.34, 10]} />
@@ -377,13 +571,17 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
             <sphereGeometry args={[0.046, 10, 10]} />
             <meshStandardMaterial color={spec.skin} roughness={0.62} />
           </mesh>
-          {/* Stylus / pen in hand for note-takers */}
           {isTubeWatcher && (
             <mesh position={[-0.02, -0.38, 0.05]} rotation={[0.9, 0, 0.3]}>
               <cylinderGeometry args={[0.008, 0.006, 0.12, 6]} />
               <meshStandardMaterial color={screenColor} emissive={screenColor} emissiveIntensity={0.6} />
             </mesh>
           )}
+          {/* Glowing smartphone shown only during the ~1/min phone-call exit! */}
+          <mesh ref={phoneRef} visible={false} position={[-0.04, -0.37, 0.03]} rotation={[0.2, 0.4, 0]}>
+            <boxGeometry args={[0.07, 0.13, 0.016]} />
+            <meshBasicMaterial color="#70ecff" toneMapped={false} />
+          </mesh>
         </group>
       </group>
     </group>
