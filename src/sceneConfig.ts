@@ -114,7 +114,7 @@ export const WORKSTATIONS: WorkstationConfig[] = [
     rotationY: 0.78,
     panelHeight: 2.48,
     panelSize: [2.15, 1.32],
-    teaserLine: 'UTD · HANDSHAKE · ICODE',
+    teaserLine: 'IBM · UTD · HANDSHAKE · ICODE',
     focusDist: 3.0,
   }),
   makePanelConfig({

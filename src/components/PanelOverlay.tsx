@@ -112,7 +112,7 @@ function ExperienceContent() {
             <div>
               <h3 className="card-title">{exp.role}</h3>
               <div className="card-sub">
-                {exp.org} · {exp.location}
+                {exp.location ? `${exp.org} · ${exp.location}` : exp.org}
               </div>
             </div>
             <span className="card-meta">{exp.dates}</span>

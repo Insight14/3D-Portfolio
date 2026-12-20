@@ -1,7 +1,7 @@
 export interface ExperienceItem {
   role: string;
   org: string;
-  location: string;
+  location?: string;
   dates: string;
   bullets: string[];
   tags: string[];
@@ -46,6 +46,16 @@ export const profile = {
 };
 
 export const experience: ExperienceItem[] = [
+  {
+    role: 'Software Developer Intern',
+    org: 'IBM',
+    dates: 'May 2026 – Present',
+    bullets: [
+      'Developed and deployed AI chatbot components using RAG, Docker, and Python, orchestrated through IBM WatsonX supporting enterprise knowledge retrieval across 1,000+ documents and data sources.',
+      "Improved response relevance and retrieval accuracy through prompt engineering, vector-based search optimization, and evaluation of LLM outputs in collaboration with IBM's chatbot engineering team.",
+    ],
+    tags: ['RAG', 'IBM WatsonX', 'Python', 'Docker', 'LLM Eval'],
+  },
   {
     role: 'Undergraduate Research Assistant',
     org: 'The University of Texas at Dallas',
