@@ -1,22 +1,55 @@
-// Lightweight synthesized ambient lab hum, proximity-scaled bubble effects,
-// psychic pulse chime, and overload rumble + glass crack snap.
+// Lab audio engine: loops the real /audio/bubbles.mp3 recording scaled smoothly
+// by camera proximity to Mewtwo's glass tube, paired with subtle ambient hum,
+// psychic pulse chime, and overload rumble + glass crack snaps.
 // Off by default until toggled on by user interaction.
 
 class LabAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private bubbleBedGain: GainNode | null = null;
-  private bubbleFilter: BiquadFilterNode | null = null;
+  private bubbleAudio: HTMLAudioElement | null = null;
   private started = false;
+  private enabled = false;
   private proximity = 0; // 0 = far, 1 = right against the tube glass
-  private popTimer: number | null = null;
 
-  start() {
-    if (this.started) {
-      this.ctx?.resume();
-      this.scheduleBubblePop();
+  private ensureBubbleAudio() {
+    if (!this.bubbleAudio && typeof Audio !== 'undefined') {
+      const audio = new Audio('/audio/bubbles.mp3');
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = 0;
+      this.bubbleAudio = audio;
+    }
+    return this.bubbleAudio;
+  }
+
+  private applyBubbleVolume() {
+    if (!this.bubbleAudio) return;
+    if (!this.enabled) {
+      this.bubbleAudio.volume = 0;
       return;
     }
+    // Smooth perceptual curve: gentle whisper from afar, rich & clear right against the glass
+    const vol = Math.pow(this.proximity, 1.35) * 0.92;
+    this.bubbleAudio.volume = Math.max(0, Math.min(1, vol));
+  }
+
+  start() {
+    this.enabled = true;
+
+    // Play looping real bubble recording
+    const bubble = this.ensureBubbleAudio();
+    if (bubble) {
+      this.applyBubbleVolume();
+      bubble.play().catch(() => {
+        // Ignore autoplay rejection if browser blocks prior to gesture
+      });
+    }
+
+    if (this.started) {
+      this.ctx?.resume();
+      return;
+    }
+
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
 
@@ -30,7 +63,7 @@ class LabAudioEngine {
     osc1.type = 'sine';
     osc1.frequency.value = 54;
     const g1 = ctx.createGain();
-    g1.gain.value = 0.22;
+    g1.gain.value = 0.2;
     osc1.connect(g1).connect(master);
     osc1.start();
 
@@ -41,43 +74,20 @@ class LabAudioEngine {
     filter.type = 'lowpass';
     filter.frequency.value = 185;
     const g2 = ctx.createGain();
-    g2.gain.value = 0.09;
+    g2.gain.value = 0.08;
     osc2.connect(filter).connect(g2).connect(master);
     osc2.start();
 
-    // Filtered noise bed scaled dynamically by camera proximity to tube glass
-    const bufferSize = ctx.sampleRate * 2;
-    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = noiseBuffer;
-    noise.loop = true;
-
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 460;
-    bp.Q.value = 2.0;
-
-    const ng = ctx.createGain();
-    ng.gain.value = 0.03;
-    noise.connect(bp).connect(ng).connect(master);
-    noise.start();
-
     this.ctx = ctx;
     this.masterGain = master;
-    this.bubbleBedGain = ng;
-    this.bubbleFilter = bp;
     this.started = true;
-    this.scheduleBubblePop();
   }
 
   stop() {
-    if (this.popTimer !== null) {
-      window.clearTimeout(this.popTimer);
-      this.popTimer = null;
+    this.enabled = false;
+    if (this.bubbleAudio) {
+      this.bubbleAudio.pause();
+      this.bubbleAudio.volume = 0;
     }
     if (this.ctx && this.ctx.state === 'running') {
       this.ctx.suspend();
@@ -86,56 +96,7 @@ class LabAudioEngine {
 
   setTubeProximity(p: number) {
     this.proximity = Math.max(0, Math.min(1, p));
-    if (!this.ctx || !this.bubbleBedGain || !this.bubbleFilter || this.ctx.state !== 'running') {
-      return;
-    }
-    const now = this.ctx.currentTime;
-    // Scale underwater noise bed smoothly as you zoom right up to the glass
-    const targetBed = 0.02 + this.proximity * this.proximity * 0.28;
-    const targetFreq = 380 + this.proximity * 540;
-    this.bubbleBedGain.gain.setTargetAtTime(targetBed, now, 0.1);
-    this.bubbleFilter.frequency.setTargetAtTime(targetFreq, now, 0.12);
-  }
-
-  private scheduleBubblePop() {
-    if (this.popTimer !== null) {
-      window.clearTimeout(this.popTimer);
-      this.popTimer = null;
-    }
-    if (!this.ctx || this.ctx.state !== 'running') return;
-
-    // Higher proximity => more frequent, clearer bubble pops
-    const minDelay = 120 + (1 - this.proximity) * 780;
-    const maxDelay = 280 + (1 - this.proximity) * 1400;
-    const delay = minDelay + Math.random() * (maxDelay - minDelay);
-
-    this.popTimer = window.setTimeout(() => {
-      if (this.proximity > 0.05) {
-        this.playSingleBubblePop();
-      }
-      this.scheduleBubblePop();
-    }, delay);
-  }
-
-  private playSingleBubblePop() {
-    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    const baseFreq = 260 + Math.random() * 520;
-    const dur = 0.055 + Math.random() * 0.085;
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * (1.85 + Math.random() * 0.65), now + dur);
-
-    const vol = (0.04 + this.proximity * this.proximity * 0.34) * (0.65 + Math.random() * 0.45);
-    gain.gain.setValueAtTime(0.0005, now);
-    gain.gain.linearRampToValueAtTime(vol, now + dur * 0.2);
-    gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
-
-    osc.connect(gain).connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+    this.applyBubbleVolume();
   }
 
   playPsychicChime() {
