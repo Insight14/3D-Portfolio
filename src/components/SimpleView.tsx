@@ -7,8 +7,8 @@ import {
   experience,
   featuredProjects,
   profile,
-  skillGroups,
 } from '../content';
+import { SkillsSection } from './SkillsSection';
 import { useLabStore } from '../store';
 
 export function SimpleView() {
@@ -64,10 +64,22 @@ export function SimpleView() {
             {experience.map((exp) => (
               <article key={`${exp.org}-${exp.role}`} className="holo-card">
                 <div className="card-head">
-                  <div>
-                    <h3 className="card-title">{exp.role}</h3>
-                    <div className="card-sub">
-                      {exp.location ? `${exp.org} · ${exp.location}` : exp.org}
+                  <div className="exp-head-left">
+                    <div
+                      className={`exp-logo-wrap ${exp.logoFit === 'contain' ? 'is-contain' : ''}`}
+                      style={exp.logoBg ? { background: exp.logoBg } : undefined}
+                    >
+                      <img
+                        src={exp.logo}
+                        alt={`${exp.org} logo`}
+                        className={exp.logoFit === 'contain' ? 'img-contain' : 'img-cover'}
+                      />
+                    </div>
+                    <div>
+                      <h3 className="card-title">{exp.role}</h3>
+                      <div className="card-sub">
+                        {exp.location ? `${exp.org} · ${exp.location}` : exp.org}
+                      </div>
                     </div>
                   </div>
                   <span className="card-meta">{exp.dates}</span>
@@ -133,18 +145,7 @@ export function SimpleView() {
 
         <section id="simple-skills">
           <h2 className="simple-section-title">[ TECHNICAL SKILLS ]</h2>
-          <div className="grid-2">
-            {skillGroups.map((grp) => (
-              <article key={grp.category} className="holo-card">
-                <h3 className="card-title">{grp.category}</h3>
-                <div className="chip-row">
-                  {grp.items.map((item) => (
-                    <span key={item} className="chip">{item}</span>
-                  ))}
-                </div>
-              </article>
-            ))}
-          </div>
+          <SkillsSection />
         </section>
 
         <section id="simple-about">

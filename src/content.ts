@@ -3,6 +3,9 @@ export interface ExperienceItem {
   org: string;
   location?: string;
   dates: string;
+  logo: string;
+  logoFit?: 'cover' | 'contain';
+  logoBg?: string;
   bullets: string[];
   tags: string[];
 }
@@ -47,20 +50,27 @@ export const profile = {
 
 export const experience: ExperienceItem[] = [
   {
-    role: 'Software Developer Intern',
-    org: 'IBM',
-    dates: 'May 2026 – Present',
+    role: 'Instructor',
+    org: 'iCode',
+    location: 'North Dallas, TX',
+    dates: 'Oct. 2025 – Present',
+    logo: '/experience/icode.png',
+    logoFit: 'contain',
+    logoBg: '#ffffff',
     bullets: [
-      'Developed and deployed AI chatbot components using RAG, Docker, and Python, orchestrated through IBM WatsonX supporting enterprise knowledge retrieval across 1,000+ documents and data sources.',
-      "Improved response relevance and retrieval accuracy through prompt engineering, vector-based search optimization, and evaluation of LLM outputs in collaboration with IBM's chatbot engineering team.",
+      'Teaching programming and technology concepts to 50+ students, covering Java, SQL, Python, and Cybersecurity, and mentored them through challenges to strengthen problem-solving, collaboration, and critical thinking.',
+      'Led interactive projects, coding exercises, and hands-on labs that increased student engagement by 35%, helping students build portfolio-ready projects and gain practical experience in software development, data analysis, and cybersecurity tools.',
     ],
-    tags: ['RAG', 'IBM WatsonX', 'Python', 'Docker', 'LLM Eval'],
+    tags: ['Java', 'SQL', 'Python', 'Cybersecurity', 'Mentorship'],
   },
   {
     role: 'Undergraduate Research Assistant',
     org: 'The University of Texas at Dallas',
     location: 'Richardson, TX',
     dates: 'Aug. 2026 – Dec. 2026',
+    logo: '/experience/utd.png',
+    logoFit: 'cover',
+    logoBg: '#e87500',
     bullets: [
       'Contributed to the development of an AESA antenna system for real-time UAV tracking, wireless communication, and power transfer across multiple RF channels and operating environments using 2.4 GHz Wi-Fi and 40 MHz channel bandwidth.',
       'Developed embedded C control and signal-processing software with ESP-IDF, ESP-NOW, and channel state information (CSI), including 100-packet gain calibration and real-time RF data collection across antenna, amplifier, oscillator, and communication subsystems.',
@@ -72,6 +82,9 @@ export const experience: ExperienceItem[] = [
     org: 'Handshake',
     location: 'Remote',
     dates: 'May 2026 – Aug. 2026',
+    logo: '/experience/handshake.png',
+    logoFit: 'cover',
+    logoBg: '#d8fb5c',
     bullets: [
       'Created 50+ challenging software engineering benchmarks, golden solutions, and automated test cases using Python, JavaScript, C++, and Docker to evaluate LLM performance across coding, debugging, and system design tasks at diverse difficulty levels.',
       'Identified critical model failure modes through adversarial test development, improving AI evaluation frameworks and benchmark reliability for next-generation coding assistants by exposing edge cases, incorrect assumptions, and weaknesses in generated solutions.',
@@ -79,15 +92,17 @@ export const experience: ExperienceItem[] = [
     tags: ['Python', 'C++', 'JavaScript', 'Docker', 'LLM Eval'],
   },
   {
-    role: 'Instructor',
-    org: 'iCode',
-    location: 'North Dallas, TX',
-    dates: 'Oct. 2025 – Present',
+    role: 'Software Developer Intern',
+    org: 'IBM',
+    dates: 'June 2025 – Aug 2025',
+    logo: '/experience/ibm.png',
+    logoFit: 'contain',
+    logoBg: '#ffffff',
     bullets: [
-      'Teaching programming and technology concepts to 50+ students, covering Java, SQL, Python, and Cybersecurity, and mentored them through challenges to strengthen problem-solving, collaboration, and critical thinking.',
-      'Led interactive projects, coding exercises, and hands-on labs that increased student engagement by 35%, helping students build portfolio-ready projects and gain practical experience in software development, data analysis, and cybersecurity tools.',
+      'Developed and deployed AI chatbot components using RAG, Docker, and Python, orchestrated through IBM WatsonX supporting enterprise knowledge retrieval across 1,000+ documents and data sources.',
+      "Improved response relevance and retrieval accuracy through prompt engineering, vector-based search optimization, and evaluation of LLM outputs in collaboration with IBM's chatbot engineering team.",
     ],
-    tags: ['Java', 'SQL', 'Python', 'Cybersecurity', 'Mentorship'],
+    tags: ['RAG', 'IBM WatsonX', 'Python', 'Docker', 'LLM Eval'],
   },
 ];
 

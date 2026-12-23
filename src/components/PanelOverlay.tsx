@@ -7,9 +7,9 @@ import {
   contact,
   experience,
   featuredProjects,
-  skillGroups,
   type ProjectItem,
 } from '../content';
+import { SkillsSection } from './SkillsSection';
 import { useLabStore, type PanelId } from '../store';
 import { WORKSTATION_BY_ID } from '../sceneConfig';
 
@@ -109,10 +109,22 @@ function ExperienceContent() {
       {experience.map((exp) => (
         <motion.article key={`${exp.org}-${exp.role}`} variants={itemVariants} className="holo-card">
           <div className="card-head">
-            <div>
-              <h3 className="card-title">{exp.role}</h3>
-              <div className="card-sub">
-                {exp.location ? `${exp.org} · ${exp.location}` : exp.org}
+            <div className="exp-head-left">
+              <div
+                className={`exp-logo-wrap ${exp.logoFit === 'contain' ? 'is-contain' : ''}`}
+                style={exp.logoBg ? { background: exp.logoBg } : undefined}
+              >
+                <img
+                  src={exp.logo}
+                  alt={`${exp.org} logo`}
+                  className={exp.logoFit === 'contain' ? 'img-contain' : 'img-cover'}
+                />
+              </div>
+              <div>
+                <h3 className="card-title">{exp.role}</h3>
+                <div className="card-sub">
+                  {exp.location ? `${exp.org} · ${exp.location}` : exp.org}
+                </div>
               </div>
             </div>
             <span className="card-meta">{exp.dates}</span>
@@ -136,25 +148,7 @@ function ExperienceContent() {
 }
 
 function SkillsContent() {
-  return (
-    <motion.div variants={containerVariants} initial="hidden" animate="visible" className="grid-2">
-      {skillGroups.map((grp) => (
-        <motion.article key={grp.category} variants={itemVariants} className="holo-card">
-          <div className="card-head">
-            <h3 className="card-title">{grp.category.toUpperCase()}</h3>
-            <span className="card-meta">{grp.items.length} UNITS</span>
-          </div>
-          <div className="chip-row" style={{ marginTop: 6 }}>
-            {grp.items.map((item) => (
-              <span key={item} className="chip">
-                {item}
-              </span>
-            ))}
-          </div>
-        </motion.article>
-      ))}
-    </motion.div>
-  );
+  return <SkillsSection />;
 }
 
 function HobbiesContent() {
