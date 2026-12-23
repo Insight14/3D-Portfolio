@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { CameraControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { HOME_CAMERA, INTRO_CAMERA, ROOM, WORKSTATION_BY_ID } from '../sceneConfig';
-import { useLabStore } from '../store';
+import { BREACH_TIMINGS, useLabStore } from '../store';
 
 // Numeric ACTION constants from camera-controls
 const ACTION_NONE = 0;
@@ -24,6 +24,8 @@ export function CameraRig() {
   const windowView = useLabStore((s) => s.windowView);
   const setWindowView = useLabStore((s) => s.setWindowView);
   const introState = useLabStore((s) => s.introState);
+  const breachPhase = useLabStore((s) => s.breachPhase);
+  const breachStartedAt = useLabStore((s) => s.breachStartedAt);
   const reducedMotion = useLabStore((s) => s.reducedMotion);
   const setPanelArrived = useLabStore((s) => s.setPanelArrived);
   const setIntroState = useLabStore((s) => s.setIntroState);
@@ -35,9 +37,11 @@ export function CameraRig() {
   const desiredTargetRef = useRef(new THREE.Vector3());
   const targetFovRef = useRef(HOME_CAMERA.fov);
   const debugOverrideRef = useRef(false);
+  const breachBeatRef = useRef(-1);
 
-  const canOrbit = introState === 'done' && activePanel === null && !windowView;
-  const canPanWindow = introState === 'done' && windowView;
+  const inBreachSeq = breachPhase === 'sequence' || breachPhase === 'closed';
+  const canOrbit = introState === 'done' && activePanel === null && !windowView && !inBreachSeq;
+  const canPanWindow = introState === 'done' && windowView && !inBreachSeq;
 
   // Place camera at intro close-up immediately on mount
   useEffect(() => {
@@ -188,6 +192,61 @@ export function CameraRig() {
     }
 
     const ctrl = controlsRef.current;
+
+    // Choreographed camera shots during the emergency red-button containment breach finale!
+    if (ctrl && breachPhase === 'sequence' && breachStartedAt > 0) {
+      const bt = (performance.now() - breachStartedAt) / 1000;
+      const beat =
+        bt < BREACH_TIMINGS.SHATTER_AT
+          ? 0
+          : bt < BREACH_TIMINGS.EYES_GLOW_AT
+          ? 1
+          : bt < BREACH_TIMINGS.EXTERIOR_AT
+          ? 2
+          : bt < BREACH_TIMINGS.ESCAPE_START_AT
+          ? 3
+          : 4;
+
+      if (breachBeatRef.current !== beat) {
+        breachBeatRef.current = beat;
+        ctrl.minDistance = 0.5;
+        ctrl.maxDistance = 40;
+        if (beat === 0) {
+          // Dramatic heroic framing on containment tube while room shakes & cracks build
+          ctrl.smoothTime = 0.9;
+          ctrl.setLookAt(0, 2.02, 9.25, 0, 2.25, 0, true);
+          targetFovRef.current = 50;
+        } else if (beat === 1) {
+          // Tight close-up push on unarmored Mewtwo floating forward clear of tube cap
+          ctrl.smoothTime = 0.72;
+          ctrl.setLookAt(0, 2.38, 6.45, 0, 2.45, 2.05, true);
+          targetFovRef.current = 42;
+        } else if (beat === 2) {
+          // Pull back wide as purple electric-psychic bubble forms completely unobstructed in open lab
+          ctrl.smoothTime = 0.95;
+          ctrl.setLookAt(0, 2.15, 11.4, 0, 2.35, 2.05, true);
+          targetFovRef.current = 54;
+        } else if (beat === 3) {
+          // Instant exterior cut right behind explosion flash: SR Tower upper floor blowing up!
+          ctrl.smoothTime = 0.01;
+          ctrl.setLookAt(12.2, 12.2, -13.8, 0, 10.4, -3.9, false);
+          targetFovRef.current = 58;
+        } else if (beat === 4) {
+          // Smooth pan sweeping from smoking SR Tower to track Mewtwo soaring into Downtown Dallas!
+          ctrl.smoothTime = 1.65;
+          ctrl.setLookAt(4.8, 12.6, -10.5, 0, 13.5, -62.0, true);
+          targetFovRef.current = 64;
+        }
+      }
+      return;
+    } else if (ctrl && breachPhase === 'idle' && breachBeatRef.current !== -1) {
+      breachBeatRef.current = -1;
+      ctrl.minDistance = 3.35;
+      ctrl.smoothTime = reducedMotion ? 0.01 : 0.75;
+      ctrl.setLookAt(...HOME_CAMERA.position, ...HOME_CAMERA.target, !reducedMotion);
+      targetFovRef.current = HOME_CAMERA.fov;
+    }
+
     // Open terminal overlay ONLY after camera actually stops right in front of the panel!
     if (ctrl && activePanel && !panelArrived && !reducedMotion) {
       ctrl.getTarget(tempTargetRef.current);

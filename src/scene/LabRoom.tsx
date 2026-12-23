@@ -248,6 +248,8 @@ function DustParticles({ count = 160 }: { count?: number }) {
 export function LabRoom() {
   const alarmActive = useLabStore((s) => s.alarmActive);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const breachPhase = useLabStore((s) => s.breachPhase);
+  const highStress = overloadActive || breachPhase === 'sequence';
   const hoveredWindow = useLabStore((s) => s.hoveredWindow);
   const windowView = useLabStore((s) => s.windowView);
   const setHoveredWindow = useLabStore((s) => s.setHoveredWindow);
@@ -275,13 +277,13 @@ export function LabRoom() {
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     const erratic =
-      overloadActive && !reducedMotion
+      highStress && !reducedMotion
         ? (Math.sin(t * 47.0) * Math.sin(t * 23.0) > -0.15 ? 1.0 : 0.14)
         : 1.0;
 
     const flick = reducedMotion
       ? 0.9
-      : overloadActive
+      : highStress
       ? erratic
       : alarmActive
       ? 0.45 + 0.55 * Math.abs(Math.sin(t * 5.2))
@@ -290,7 +292,7 @@ export function LabRoom() {
     warnLightsRef.current.forEach((m, idx) => {
       if (m) {
         const offset = idx * 0.7;
-        m.opacity = overloadActive
+        m.opacity = highStress
           ? (Math.sin(t * 37.0 + offset * 3.0) > 0 ? 1.0 : 0.1)
           : alarmActive
           ? 0.35 + 0.65 * Math.abs(Math.sin(t * 4.5 + offset))
@@ -300,23 +302,23 @@ export function LabRoom() {
     ceilPanelMatsRef.current.forEach((m, idx) => {
       if (m) {
         const phase = Math.sin(t * 41.0 + idx * 2.3);
-        m.opacity = overloadActive ? (phase > -0.2 ? 0.68 : 0.08) : 0.52;
-        m.color.set(overloadActive ? '#c290ff' : alarmActive ? '#ff5560' : '#a8efff');
+        m.opacity = highStress ? (phase > -0.2 ? 0.68 : 0.08) : 0.52;
+        m.color.set(highStress ? '#c290ff' : alarmActive ? '#ff5560' : '#a8efff');
       }
     });
     if (hexMatRef.current) {
-      hexMatRef.current.color.set(overloadActive ? '#b96eff' : alarmActive ? '#ff4454' : '#80f4ff');
+      hexMatRef.current.color.set(highStress ? '#b96eff' : alarmActive ? '#ff4454' : '#80f4ff');
       hexMatRef.current.opacity = flick * 0.95;
     }
     if (ambientRef.current) {
-      ambientRef.current.intensity = overloadActive ? (0.18 + erratic * 0.35) : alarmActive ? 0.32 : 0.45;
+      ambientRef.current.intensity = highStress ? (0.18 + erratic * 0.35) : alarmActive ? 0.32 : 0.45;
     }
     if (keyLightRef.current) {
-      keyLightRef.current.intensity = overloadActive ? (0.45 + erratic * 1.35) : alarmActive ? 0.9 : 1.55;
+      keyLightRef.current.intensity = highStress ? (0.45 + erratic * 1.35) : alarmActive ? 0.9 : 1.55;
     }
     if (backLightRef.current) {
-      backLightRef.current.intensity = overloadActive ? (6 + erratic * 26) : alarmActive ? 14 : 22;
-      backLightRef.current.color.set(overloadActive ? '#9e52ff' : alarmActive ? '#ff3444' : '#40d8ff');
+      backLightRef.current.intensity = highStress ? (6 + erratic * 26) : alarmActive ? 14 : 22;
+      backLightRef.current.color.set(highStress ? '#9e52ff' : alarmActive ? '#ff3444' : '#40d8ff');
     }
   });
 

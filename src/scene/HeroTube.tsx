@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { useLabStore, OVERLOAD_DURATION_MS } from '../store';
+import { useLabStore, OVERLOAD_DURATION_MS, BREACH_TIMINGS } from '../store';
 import { labAudio } from '../utils/labAudio';
 
 export interface TubeTuning {
@@ -287,6 +287,91 @@ function createCrackTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+const psychicBubbleVertexShader = /* glsl */ `
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uPower;
+
+  void main() {
+    vUv = uv;
+    float ripple = sin(position.y * 8.0 + uTime * 9.0) * cos(position.x * 7.0 - uTime * 7.0);
+    vec3 displaced = position + normal * ripple * (0.015 + uPower * 0.055);
+    vec4 wp = modelMatrix * vec4(displaced, 1.0);
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const psychicBubbleFragmentShader = /* glsl */ `
+  uniform float uTime;
+  uniform float uPower;
+  uniform float uOpacity;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+  varying vec2 vUv;
+
+  void main() {
+    float ndv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+    float fresnel = pow(1.0 - ndv, 2.0);
+    float arc1 = smoothstep(0.76, 1.0, sin(vUv.x * 38.0 + uTime * 14.0 + sin(vUv.y * 22.0 - uTime * 11.0)) * 0.5 + 0.5);
+    float arc2 = smoothstep(0.8, 1.0, sin(vUv.y * 44.0 - uTime * 18.0 + cos(vUv.x * 26.0 + uTime * 9.0)) * 0.5 + 0.5);
+    float veins = (arc1 + arc2) * (0.65 + uPower * 0.9);
+
+    vec3 deep = vec3(0.28, 0.04, 0.72);
+    vec3 bright = vec3(0.76, 0.24, 1.0);
+    vec3 hot = vec3(0.96, 0.85, 1.0);
+
+    vec3 col = mix(deep, bright, fresnel) + hot * veins * 0.95 + hot * pow(uPower, 3.0) * 0.4;
+    float alpha = clamp((0.24 + fresnel * 0.86 + veins * 0.4) * uOpacity, 0.0, 0.96);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+interface ShardSeed {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
+function createShardSeeds(count: number, radius: number, height: number, seedBase: number, radialBoost: number): ShardSeed[] {
+  let s = seedBase;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  return Array.from({ length: count }, () => {
+    const ang = rand() * Math.PI * 2;
+    const spd = radialBoost * (0.55 + rand() * 0.95);
+    const yOff = (rand() - 0.5) * height;
+    return {
+      x: Math.cos(ang) * radius,
+      y: yOff,
+      z: Math.sin(ang) * radius,
+      vx: Math.cos(ang) * spd,
+      vy: 0.8 + rand() * 4.2,
+      vz: Math.sin(ang) * spd,
+      rx: (rand() - 0.5) * 14,
+      ry: (rand() - 0.5) * 14,
+      rz: (rand() - 0.5) * 14,
+      sx: 0.07 + rand() * 0.14,
+      sy: 0.08 + rand() * 0.22,
+      sz: 0.02 + rand() * 0.04,
+    };
+  });
+}
+
 function HangingCable({
   points,
   radius = 0.028,
@@ -319,6 +404,8 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
   const psychicPulse = useLabStore((s) => s.psychicPulse);
   const overloadActive = useLabStore((s) => s.overloadActive);
   const overloadStartedAt = useLabStore((s) => s.overloadStartedAt);
+  const breachPhase = useLabStore((s) => s.breachPhase);
+  const breachStartedAt = useLabStore((s) => s.breachStartedAt);
   const registerTubeClick = useLabStore((s) => s.registerTubeClick);
 
   const mewtwoGroupRef = useRef<THREE.Group>(null);
@@ -327,12 +414,28 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
   const baseGlowMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const meniscusMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const shaftMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const waterMeshRef = useRef<THREE.Mesh>(null);
+  const crackMeshRef = useRef<THREE.Mesh>(null);
+  const meniscusMeshRef = useRef<THREE.Mesh>(null);
+  const shaftMeshRef = useRef<THREE.Mesh>(null);
+  const bubblesMainRef = useRef<THREE.Points>(null);
+  const bubblesVentRef = useRef<THREE.Points>(null);
+  const glassShardsRef = useRef<THREE.InstancedMesh>(null);
+  const armorShardsRef = useRef<THREE.InstancedMesh>(null);
+  const eyeGlowGroupRef = useRef<THREE.Group>(null);
+  const psychicBubbleRef = useRef<THREE.Mesh>(null);
+  const lightningLinesRef = useRef<THREE.LineSegments>(null);
+  const supernovaRef = useRef<THREE.Mesh>(null);
   const visorMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const eyeMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
   const armorMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
   const bodyMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const armorMeshesRef = useRef<THREE.Mesh[]>([]);
+  const visorMeshesRef = useRef<THREE.Mesh[]>([]);
   const alarmBlendRef = useRef(0);
   const overloadBlendRef = useRef(0);
   const introGlowRef = useRef(0);
+  const dummyObj = useMemo(() => new THREE.Object3D(), []);
 
   // Measure tube_glass & configure materials once
   const tubeSetup = useMemo(() => {
@@ -419,8 +522,11 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
     cloned.position.sub(center);
 
     const visorMats: THREE.MeshStandardMaterial[] = [];
+    const eyeMats: THREE.MeshStandardMaterial[] = [];
     const armorMats: THREE.MeshStandardMaterial[] = [];
     const bodyMats: THREE.MeshStandardMaterial[] = [];
+    const armorMeshes: THREE.Mesh[] = [];
+    const visorMeshes: THREE.Mesh[] = [];
 
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -431,18 +537,28 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
         const mat = original.clone();
         const lower = mesh.name.toLowerCase();
 
-        if (lower.includes('visor') || lower.includes('eyes')) {
-          mat.emissive = new THREE.Color(lower.includes('eyes') ? '#9effff' : '#46e6ff');
-          mat.emissiveIntensity = lower.includes('eyes') ? 1.4 : 0.45;
+        if (lower.includes('eyes')) {
+          mat.emissive = new THREE.Color('#9effff');
+          mat.emissiveIntensity = 1.4;
+          mat.roughness = 0.08;
+          mat.metalness = 0.65;
+          mat.toneMapped = false;
+          eyeMats.push(mat);
+          visorMats.push(mat);
+        } else if (lower.includes('visor')) {
+          mat.emissive = new THREE.Color('#46e6ff');
+          mat.emissiveIntensity = 0.45;
           mat.roughness = 0.12;
           mat.metalness = 0.85;
           mat.toneMapped = false;
           visorMats.push(mat);
+          visorMeshes.push(mesh);
         } else if (lower.includes('armor')) {
           mat.emissive = new THREE.Color('#2aa8c0');
           mat.emissiveIntensity = DEFAULT_TUNE.emissiveTint;
           mat.envMapIntensity = 1.25;
           armorMats.push(mat);
+          armorMeshes.push(mesh);
         } else {
           mat.emissive = new THREE.Color('#2aa8c0');
           mat.emissiveIntensity = DEFAULT_TUNE.emissiveTint;
@@ -454,12 +570,33 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
     });
 
     visorMatsRef.current = visorMats;
+    eyeMatsRef.current = eyeMats;
     armorMatsRef.current = armorMats;
     bodyMatsRef.current = bodyMats;
+    armorMeshesRef.current = armorMeshes;
+    visorMeshesRef.current = visorMeshes;
+
+    // Compute exact local center of Mewtwo's actual eyes mesh so glow flares land dead-center on eyes!
+    cloned.updateMatrixWorld(true);
+    let eyesLocalCenter = new THREE.Vector3(0, 0.36, 0.16);
+    cloned.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && obj.name.toLowerCase().includes('eyes')) {
+        const eyeBox = new THREE.Box3().setFromObject(obj);
+        if (!eyeBox.isEmpty()) {
+          eyeBox.getCenter(eyesLocalCenter);
+        }
+      }
+    });
 
     // Position vertically centered in water
     const waterMidY = (tubeSetup.bottom + tubeSetup.top) * 0.5;
-    return { cloned, baseY: waterMidY - 0.02, baseX: tubeSetup.center.x, baseZ: tubeSetup.center.z };
+    return {
+      cloned,
+      baseY: waterMidY - 0.02,
+      baseX: tubeSetup.center.x,
+      baseZ: tubeSetup.center.z,
+      eyesLocalCenter,
+    };
   }, [mewtwoGltf.scene, tubeSetup]);
 
   const waterMaterial = useMemo(
@@ -557,6 +694,81 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
     [crackTex]
   );
 
+  // Shattering glass & armor blast resources
+  const glassShardsSeeds = useMemo(
+    () => createShardSeeds(92, tubeSetup.radius * 0.98, tubeSetup.height * 0.95, 505, 5.8),
+    [tubeSetup.radius, tubeSetup.height]
+  );
+  const armorShardsSeeds = useMemo(
+    () => createShardSeeds(48, 0.35, 1.3, 909, 6.8),
+    []
+  );
+  const shardGeo = useMemo(() => new THREE.BoxGeometry(1, 1, 1), []);
+  const glassShardMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#a6f4ff',
+        emissive: '#6ad8ff',
+        emissiveIntensity: 0.75,
+        roughness: 0.08,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.78,
+        toneMapped: false,
+      }),
+    []
+  );
+  const armorShardMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#dce8f5',
+        emissive: '#6a9aff',
+        emissiveIntensity: 0.45,
+        roughness: 0.25,
+        metalness: 0.78,
+      }),
+    []
+  );
+
+  const psychicBubbleMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: psychicBubbleVertexShader,
+        fragmentShader: psychicBubbleFragmentShader,
+        uniforms: {
+          uTime: { value: 0 },
+          uPower: { value: 0 },
+          uOpacity: { value: 0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    []
+  );
+
+  // Dynamic 3D crackling lightning bolts around Mewtwo's psychic sphere
+  const ARC_COUNT = 12;
+  const ARC_SEGS = 6;
+  const lightningGeo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const arr = new Float32Array(ARC_COUNT * ARC_SEGS * 2 * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    return g;
+  }, []);
+  const lightningMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#eed6ff',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    []
+  );
+
   useEffect(() => {
     return () => {
       waterMaterial.dispose();
@@ -566,8 +778,28 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
       ventBubbleMat.dispose();
       crackTex.dispose();
       crackMat.dispose();
+      shardGeo.dispose();
+      glassShardMat.dispose();
+      armorShardMat.dispose();
+      psychicBubbleMat.dispose();
+      lightningGeo.dispose();
+      lightningMat.dispose();
     };
-  }, [waterMaterial, mainBubbleGeo, ventBubbleGeo, mainBubbleMat, ventBubbleMat, crackTex, crackMat]);
+  }, [
+    waterMaterial,
+    mainBubbleGeo,
+    ventBubbleGeo,
+    mainBubbleMat,
+    ventBubbleMat,
+    crackTex,
+    crackMat,
+    shardGeo,
+    glassShardMat,
+    armorShardMat,
+    psychicBubbleMat,
+    lightningGeo,
+    lightningMat,
+  ]);
 
   useFrame(({ clock, camera }, delta) => {
     const t = clock.elapsedTime;
@@ -583,19 +815,91 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
     alarmBlendRef.current = THREE.MathUtils.lerp(alarmBlendRef.current, targetAlarm, Math.min(1, delta * 3.5));
     const alarm = alarmBlendRef.current;
 
-    // Overload sustained purple/blue state + progressive crack reveal over 3 seconds
-    const targetOverload = overloadActive ? 1 : 0;
+    // Check emergency red-button containment breach timeline (seconds)
+    const inBreach = breachPhase === 'sequence' && breachStartedAt > 0;
+    const breachT = inBreach ? (performance.now() - breachStartedAt) / 1000 : -1;
+    const isShattered = inBreach && breachT >= BREACH_TIMINGS.SHATTER_AT;
+    const isEyesOpen = inBreach && breachT >= BREACH_TIMINGS.EYES_OPEN_AT;
+    const isEyesGlowing = inBreach && breachT >= BREACH_TIMINGS.EYES_GLOW_AT;
+    const breachPreGlow =
+      inBreach && breachT < BREACH_TIMINGS.SHATTER_AT
+        ? THREE.MathUtils.clamp(breachT / BREACH_TIMINGS.SHATTER_AT, 0, 1)
+        : 0;
+    const breachBubblePower =
+      inBreach && breachT >= BREACH_TIMINGS.BUBBLE_START_AT
+        ? THREE.MathUtils.clamp(
+            (breachT - BREACH_TIMINGS.BUBBLE_START_AT) /
+              (BREACH_TIMINGS.BLAST_AT - BREACH_TIMINGS.BUBBLE_START_AT),
+            0,
+            1
+          )
+        : 0;
+
+    // Toggle intact tube glass, water & armor visibility on shatter/reset
+    if (tubeSetup.glassNode) (tubeSetup.glassNode as THREE.Mesh).visible = !isShattered;
+    if (waterMeshRef.current) waterMeshRef.current.visible = !isShattered;
+    if (crackMeshRef.current) crackMeshRef.current.visible = !isShattered;
+    if (meniscusMeshRef.current) meniscusMeshRef.current.visible = !isShattered;
+    if (shaftMeshRef.current) shaftMeshRef.current.visible = !isShattered;
+    if (bubblesMainRef.current) bubblesMainRef.current.visible = !isShattered;
+    if (bubblesVentRef.current) bubblesVentRef.current.visible = !isShattered;
+    for (const am of armorMeshesRef.current) am.visible = !isShattered;
+    for (const vm of visorMeshesRef.current) vm.visible = !isShattered;
+
+    // Shattered glass & blasted armor shard physics after t = 6.0s
+    if (glassShardsRef.current) {
+      glassShardsRef.current.visible = isShattered;
+      if (isShattered) {
+        const dtS = breachT - BREACH_TIMINGS.SHATTER_AT;
+        glassShardsSeeds.forEach((s, i) => {
+          const px = tubeSetup.center.x + s.x + s.vx * dtS;
+          const rawY = tubeSetup.center.y + s.y + s.vy * dtS - 4.9 * dtS * dtS;
+          const py = rawY < 0.06 ? Math.abs(rawY - 0.06) * 0.25 + 0.06 : rawY;
+          const pz = tubeSetup.center.z + s.z + s.vz * dtS;
+          dummyObj.position.set(px, py, pz);
+          dummyObj.rotation.set(s.rx * dtS, s.ry * dtS, s.rz * dtS);
+          const fade = Math.max(0.001, 1 - Math.max(0, dtS - 3.5) / 3.0);
+          dummyObj.scale.set(s.sx * fade, s.sy * fade, s.sz * fade);
+          dummyObj.updateMatrix();
+          glassShardsRef.current!.setMatrixAt(i, dummyObj.matrix);
+        });
+        glassShardsRef.current.instanceMatrix.needsUpdate = true;
+      }
+    }
+    if (armorShardsRef.current) {
+      armorShardsRef.current.visible = isShattered;
+      if (isShattered) {
+        const dtS = breachT - BREACH_TIMINGS.SHATTER_AT;
+        armorShardsSeeds.forEach((s, i) => {
+          const px = mewtwoSetup.baseX + s.x + s.vx * dtS;
+          const rawY = mewtwoSetup.baseY + s.y + s.vy * dtS - 5.2 * dtS * dtS;
+          const py = rawY < 0.08 ? Math.abs(rawY - 0.08) * 0.2 + 0.08 : rawY;
+          const pz = mewtwoSetup.baseZ + s.z + s.vz * dtS;
+          dummyObj.position.set(px, py, pz);
+          dummyObj.rotation.set(s.rx * dtS, s.ry * dtS, s.rz * dtS);
+          const fade = Math.max(0.001, 1.3 * (1 - Math.max(0, dtS - 3.8) / 3.2));
+          dummyObj.scale.set(s.sx * fade, s.sy * fade, s.sz * 2.2 * fade);
+          dummyObj.updateMatrix();
+          armorShardsRef.current!.setMatrixAt(i, dummyObj.matrix);
+        });
+        armorShardsRef.current.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Overload sustained purple/blue state + progressive crack reveal over 3s (or 6s during breach!)
+    const targetOverload = overloadActive || (inBreach && !isShattered) ? 1 : 0;
     overloadBlendRef.current = THREE.MathUtils.lerp(
       overloadBlendRef.current,
       targetOverload,
-      Math.min(1, delta * (overloadActive ? 14.0 : 5.5))
+      Math.min(1, delta * (targetOverload ? 14.0 : 5.5))
     );
     const overload = overloadBlendRef.current;
 
     let crackProgress = 0;
-    if (overloadActive && overloadStartedAt > 0) {
+    if (inBreach && !isShattered) {
+      crackProgress = THREE.MathUtils.clamp(0.05 + breachPreGlow * 1.15, 0, 1);
+    } else if (overloadActive && overloadStartedAt > 0) {
       const elapsedRatio = (performance.now() - overloadStartedAt) / OVERLOAD_DURATION_MS;
-      // Grow steadily across the overload and hold briefly before clean reset at 3s
       crackProgress = THREE.MathUtils.clamp(0.18 + elapsedRatio * 1.05, 0, 1);
     }
     crackMat.uniforms.uProgress.value = crackProgress;
@@ -636,17 +940,38 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
     mainBubbleMat.uniforms.uColor.value.set(bubbleColor);
     ventBubbleMat.uniforms.uColor.value.set(bubbleColor);
 
-    // Mewtwo very slow floating bob (slight tense quiver during overload)
+    // Mewtwo very slow floating bob; after glass shatters, glide forward into the open lab
+    // so Mewtwo's head & psychic bubble are 100% clear of the top tube cap!
     if (mewtwoGroupRef.current) {
       const g = mewtwoGroupRef.current;
-      const tremor = reducedMotion ? 0 : overload * 0.032;
+      const tremor = reducedMotion ? 0 : overload * 0.032 + breachPreGlow * 0.045;
+      const escapeT = isShattered
+        ? THREE.MathUtils.clamp((breachT - BREACH_TIMINGS.SHATTER_AT) / 1.85, 0, 1)
+        : 0;
+      const escapeEase = 1 - Math.pow(1 - escapeT, 3);
+      const stepOutZ = escapeEase * 2.05; // cleanly clear of tube top cap radius!
+      const postShatterRise = escapeEase * 0.14;
       g.position.x = mewtwoSetup.baseX + Math.sin(t * 42) * tremor;
       g.position.y =
         mewtwoSetup.baseY +
         Math.sin(t * 0.35 * motionMul) * (reducedMotion ? 0.015 : tuning.bobAmplitude) +
-        overload * 0.12;
-      g.rotation.y = Math.sin(t * 0.16 * motionMul) * (reducedMotion ? 0.02 : 0.16);
-      g.rotation.z = Math.sin(t * 0.23 * motionMul) * (reducedMotion ? 0.005 : 0.028) + Math.cos(t * 36) * tremor;
+        overload * 0.1 +
+        postShatterRise;
+      g.position.z = mewtwoSetup.baseZ + stepOutZ;
+      g.rotation.y = isShattered
+        ? THREE.MathUtils.lerp(g.rotation.y, 0, Math.min(1, delta * 3))
+        : Math.sin(t * 0.16 * motionMul) * (reducedMotion ? 0.02 : 0.16);
+      // Slight head-down dramatic tilt during the 3s lull before eyes glow!
+      g.rotation.x = isShattered
+        ? THREE.MathUtils.lerp(
+            g.rotation.x,
+            isEyesGlowing ? -0.08 : 0.14,
+            Math.min(1, delta * 2.5)
+          )
+        : 0;
+      g.rotation.z =
+        (isShattered ? 0 : Math.sin(t * 0.23 * motionMul) * (reducedMotion ? 0.005 : 0.028)) +
+        Math.cos(t * 36) * tremor;
     }
 
     // Visor/helmet electric BLUE glow during overload, tube water/lights PURPLE!
@@ -658,18 +983,26 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
     const bodyTint = cyanColor
       .clone()
       .lerp(redColor, alarm)
-      .lerp(psychicPurple, Math.max(pulseFlash * 0.8, overload * 0.92));
+      .lerp(
+        psychicPurple,
+        Math.max(pulseFlash * 0.8, overload * 0.92, breachBubblePower * 1.0, isEyesGlowing ? 0.65 : 0)
+      );
 
     for (const bm of bodyMatsRef.current) {
       bm.emissive.copy(bodyTint);
-      bm.emissiveIntensity = tuning.emissiveTint + pulseFlash * 0.32 + overload * 0.26;
+      bm.emissiveIntensity =
+        tuning.emissiveTint +
+        pulseFlash * 0.32 +
+        overload * 0.26 +
+        breachPreGlow * 0.85 +
+        breachBubblePower * 1.45;
     }
 
     // Helmet armor flares intense blue during overload!
     for (const am of armorMatsRef.current) {
       am.emissive.copy(bodyTint.clone().lerp(helmetBlue, overload));
       am.emissiveIntensity =
-        tuning.emissiveTint + pulseFlash * 0.3 + overload * (2.1 + Math.sin(t * 22) * 0.35);
+        tuning.emissiveTint + pulseFlash * 0.3 + overload * (2.1 + Math.sin(t * 22) * 0.35) + breachPreGlow * 2.6;
     }
 
     const visorPulse =
@@ -677,7 +1010,8 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
       Math.sin(t * 1.4) * 0.15 +
       introGlowRef.current * 1.8 +
       pulseFlash * 3.4 +
-      overload * (3.9 + Math.sin(t * 26) * 0.8);
+      overload * (3.9 + Math.sin(t * 26) * 0.8) +
+      breachPreGlow * 4.5;
     for (const vm of visorMatsRef.current) {
       vm.emissive.copy(
         overload > 0.25
@@ -687,6 +1021,98 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
           : new THREE.Color('#5ef0ff').lerp(psychicPurple, pulseFlash * 0.9)
       );
       vm.emissiveIntensity = visorPulse;
+    }
+
+    // Dedicated Mewtwo eyes sequence: dim during lull -> open -> blaze purple-white after 3 seconds!
+    if (isShattered) {
+      const eyeIntensity = isEyesGlowing
+        ? 8.5 + breachBubblePower * 5.0 + Math.sin(t * 24) * 1.2
+        : isEyesOpen
+        ? 1.8
+        : 0.12;
+      const eyeColor = isEyesGlowing ? new THREE.Color('#f0c8ff') : new THREE.Color('#d299ff');
+      for (const em of eyeMatsRef.current) {
+        em.emissive.copy(eyeColor);
+        em.emissiveIntensity = eyeIntensity;
+      }
+    }
+    if (eyeGlowGroupRef.current) {
+      eyeGlowGroupRef.current.visible = isEyesGlowing;
+      if (isEyesGlowing && mewtwoGroupRef.current) {
+        const c = mewtwoSetup.eyesLocalCenter;
+        eyeGlowGroupRef.current.position.set(
+          mewtwoGroupRef.current.position.x + c.x,
+          mewtwoGroupRef.current.position.y + c.y - 0.02,
+          mewtwoGroupRef.current.position.z + c.z + 0.06
+        );
+        const s = 0.65 + breachBubblePower * 0.55 + Math.sin(t * 32) * 0.1;
+        eyeGlowGroupRef.current.scale.setScalar(s);
+      }
+    }
+
+    // Purple electric-psychic energy bubble + crackling 3D lightning arcs!
+    if (psychicBubbleRef.current && mewtwoGroupRef.current) {
+      const showBubble = inBreach && breachT >= BREACH_TIMINGS.BUBBLE_START_AT && breachT < BREACH_TIMINGS.EXTERIOR_AT;
+      psychicBubbleRef.current.visible = showBubble;
+      if (showBubble) {
+        const isSupernova = breachT >= BREACH_TIMINGS.BLAST_AT;
+        // Brief compression anticipation right before detonation!
+        const compress =
+          breachT >= BREACH_TIMINGS.BLAST_AT - 0.55 && !isSupernova
+            ? 1 - ((breachT - (BREACH_TIMINGS.BLAST_AT - 0.55)) / 0.55) * 0.26
+            : 1;
+        const radius = isSupernova
+          ? 2.4
+          : (0.25 + Math.pow(breachBubblePower, 0.85) * 2.55) * compress;
+        psychicBubbleRef.current.position.copy(mewtwoGroupRef.current.position);
+        psychicBubbleRef.current.scale.setScalar(radius);
+        psychicBubbleMat.uniforms.uTime.value = t;
+        psychicBubbleMat.uniforms.uPower.value = breachBubblePower;
+        psychicBubbleMat.uniforms.uOpacity.value = Math.min(1, breachBubblePower * 2.2);
+
+        // Regenerate crackling jagged 3D lightning bolts radiating across bubble surface
+        if (lightningLinesRef.current) {
+          lightningLinesRef.current.visible = true;
+          lightningLinesRef.current.position.copy(mewtwoGroupRef.current.position);
+          const attr = lightningGeo.getAttribute('position') as THREE.BufferAttribute;
+          const arr = attr.array as Float32Array;
+          let ptr = 0;
+          for (let a = 0; a < ARC_COUNT; a++) {
+            const theta = (a / ARC_COUNT) * Math.PI * 2 + Math.sin(t * 9 + a * 2.3) * 0.6;
+            const phi = Math.sin(t * 11 + a * 1.7) * 0.9;
+            let px = Math.cos(theta) * Math.cos(phi) * 0.25;
+            let py = Math.sin(phi) * 0.25;
+            let pz = Math.sin(theta) * Math.cos(phi) * 0.25;
+            const maxR = radius * (1.02 + Math.random() * 0.35);
+            for (let s = 1; s <= ARC_SEGS; s++) {
+              const frac = s / ARC_SEGS;
+              const j = (0.12 + breachBubblePower * 0.28) * (s < ARC_SEGS ? 1 : 0.3);
+              const nx = Math.cos(theta) * Math.cos(phi) * maxR * frac + (Math.random() - 0.5) * j * 2;
+              const ny = Math.sin(phi) * maxR * frac + (Math.random() - 0.5) * j * 2;
+              const nz = Math.sin(theta) * Math.cos(phi) * maxR * frac + (Math.random() - 0.5) * j * 2;
+              arr[ptr++] = px; arr[ptr++] = py; arr[ptr++] = pz;
+              arr[ptr++] = nx; arr[ptr++] = ny; arr[ptr++] = nz;
+              px = nx; py = ny; pz = nz;
+            }
+          }
+          attr.needsUpdate = true;
+        }
+      } else if (lightningLinesRef.current) {
+        lightningLinesRef.current.visible = false;
+      }
+    }
+
+    // Supernova room-blast sphere expanding out to engulf camera at t = 14.2s!
+    if (supernovaRef.current && mewtwoGroupRef.current) {
+      if (inBreach && breachT >= BREACH_TIMINGS.BLAST_AT && breachT < BREACH_TIMINGS.EXTERIOR_AT) {
+        const dtB = breachT - BREACH_TIMINGS.BLAST_AT;
+        supernovaRef.current.visible = true;
+        supernovaRef.current.position.copy(mewtwoGroupRef.current.position);
+        const s = 1.6 + Math.pow(dtB / 0.75, 1.35) * 34;
+        supernovaRef.current.scale.setScalar(s);
+      } else {
+        supernovaRef.current.visible = false;
+      }
     }
 
     // Point lights & bloom discs locked onto purple during overload
@@ -786,6 +1212,7 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
 
       {/* Progressive glass-crack fracture overlay (appears during 3s overload, gone cleanly after!) */}
       <mesh
+        ref={crackMeshRef}
         name="tube-glass-cracks"
         position={[tubeSetup.center.x, tubeSetup.center.y, tubeSetup.center.z]}
         rotation={[0, -Math.PI / 2, 0]}
@@ -797,6 +1224,7 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
 
       {/* Water volume cylinder (renderOrder 2 so behind glass renderOrder 3) */}
       <mesh
+        ref={waterMeshRef}
         name="tube-water"
         position={[tubeSetup.center.x, (tubeSetup.bottom + tubeSetup.top) * 0.5, tubeSetup.center.z]}
         material={waterMaterial}
@@ -807,6 +1235,7 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
 
       {/* Water surface meniscus disc seen from below/side */}
       <mesh
+        ref={meniscusMeshRef}
         position={[tubeSetup.center.x, tubeSetup.top, tubeSetup.center.z]}
         rotation={[-Math.PI / 2, 0, 0]}
         renderOrder={2}
@@ -826,6 +1255,7 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
 
       {/* Subtle volumetric light shaft shining down from top cap */}
       <mesh
+        ref={shaftMeshRef}
         position={[tubeSetup.center.x, (tubeSetup.bottom + tubeSetup.top) * 0.5 + 0.08, tubeSetup.center.z]}
         renderOrder={2}
       >
@@ -843,6 +1273,7 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
 
       {/* Main rising bubble column */}
       <points
+        ref={bubblesMainRef}
         name="tube-bubbles-main"
         geometry={mainBubbleGeo}
         material={mainBubbleMat}
@@ -852,12 +1283,85 @@ export function HeroTube({ tuning = DEFAULT_TUNE }: { tuning?: TubeTuning }) {
 
       {/* Base vent fine bubble streams */}
       <points
+        ref={bubblesVentRef}
         name="tube-bubbles-vents"
         geometry={ventBubbleGeo}
         material={ventBubbleMat}
         position={[tubeSetup.center.x, (tubeSetup.bottom + tubeSetup.top) * 0.5, tubeSetup.center.z]}
         renderOrder={2}
       />
+
+      {/* Shattered glass shards bursting outward on containment breach */}
+      <instancedMesh
+        ref={glassShardsRef}
+        visible={false}
+        args={[shardGeo, glassShardMat, glassShardsSeeds.length]}
+        frustumCulled={false}
+      />
+
+      {/* Blasted armor & visor fragments exploding off Mewtwo */}
+      <instancedMesh
+        ref={armorShardsRef}
+        visible={false}
+        args={[shardGeo, armorShardMat, armorShardsSeeds.length]}
+        frustumCulled={false}
+      />
+
+      {/* Blazing purple-white eye glare halos appearing 3 seconds after glass break */}
+      <group ref={eyeGlowGroupRef} visible={false}>
+        <mesh position={[-0.068, 0, 0]}>
+          <sphereGeometry args={[0.042, 12, 10]} />
+          <meshBasicMaterial
+            color="#f5dcff"
+            transparent
+            opacity={0.95}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh position={[0.068, 0, 0]}>
+          <sphereGeometry args={[0.042, 12, 10]} />
+          <meshBasicMaterial
+            color="#f5dcff"
+            transparent
+            opacity={0.95}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+        <pointLight color="#d280ff" intensity={6} distance={5} decay={2} />
+      </group>
+
+      {/* Growing crackling purple electric-psychic bubble around Mewtwo */}
+      <mesh
+        ref={psychicBubbleRef}
+        visible={false}
+        material={psychicBubbleMat}
+        renderOrder={6}
+      >
+        <sphereGeometry args={[1, 40, 32]} />
+      </mesh>
+      <lineSegments
+        ref={lightningLinesRef}
+        visible={false}
+        geometry={lightningGeo}
+        material={lightningMat}
+        renderOrder={7}
+      />
+
+      {/* Supernova room detonation blast sphere */}
+      <mesh ref={supernovaRef} visible={false} renderOrder={8}>
+        <sphereGeometry args={[1, 28, 22]} />
+        <meshBasicMaterial
+          color="#f4deff"
+          transparent
+          opacity={0.96}
+          toneMapped={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
 
       {/* Glowing disc inside bottom basin for Bloom */}
       <mesh

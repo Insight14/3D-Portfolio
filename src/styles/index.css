@@ -836,6 +836,70 @@ body,
   box-shadow: 0 0 28px rgba(155, 77, 255, 0.72);
 }
 
+/* Emergency containment breach supernova flash & blackout close screen */
+.breach-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: radial-gradient(circle at 50% 48%, #ffffff 0%, #ecd2ff 45%, #8f3dff 100%);
+  pointer-events: none;
+}
+
+.breach-blackout {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: #020308;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  text-align: center;
+  padding: 24px;
+}
+
+.breach-closed-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.breach-closed-title {
+  font-family: var(--font-display);
+  font-size: clamp(20px, 4vw, 34px);
+  letter-spacing: 0.24em;
+  color: #f4eaff;
+  text-shadow: 0 0 24px rgba(176, 98, 255, 0.55);
+}
+
+.breach-closed-sub {
+  font-family: var(--font-mono);
+  font-size: clamp(11px, 1.8vw, 13px);
+  letter-spacing: 0.2em;
+  color: rgba(188, 152, 224, 0.78);
+}
+
+.breach-reboot-btn {
+  position: fixed;
+  bottom: 20px;
+  right: 24px;
+  background: transparent;
+  border: 1px solid rgba(176, 120, 255, 0.28);
+  color: rgba(196, 168, 232, 0.55);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.breach-reboot-btn:hover {
+  border-color: rgba(196, 140, 255, 0.75);
+  color: #efe4ff;
+}
+
 .simple-container {
   max-width: 980px;
   margin: 0 auto;

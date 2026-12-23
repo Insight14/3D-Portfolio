@@ -53,6 +53,7 @@ export default function App() {
   const audioEnabled = useLabStore((s) => s.audioEnabled);
   const psychicPulse = useLabStore((s) => s.psychicPulse);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const breachPhase = useLabStore((s) => s.breachPhase);
   const isLowEnd = useLabStore((s) => s.isLowEnd);
   const setActivePanel = useLabStore((s) => s.setActivePanel);
   const setSimpleView = useLabStore((s) => s.setSimpleView);
@@ -113,10 +114,24 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleAlarm, setDebugOpen, debugOpen]);
 
-  // Sync audio toggle & psychic pulse sound
+  // Audio is always on; unlock Web Audio / bubble loop on first user gesture if autoplay was blocked
   useEffect(() => {
     if (audioEnabled) labAudio.start();
     else labAudio.stop();
+
+    const unlock = () => {
+      if (useLabStore.getState().audioEnabled) {
+        labAudio.start();
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
   }, [audioEnabled]);
 
   useEffect(() => {
@@ -130,6 +145,19 @@ export default function App() {
       labAudio.playOverloadEffect();
     }
   }, [overloadActive, audioEnabled]);
+
+  useEffect(() => {
+    if (breachPhase === 'idle') {
+      labAudio.stopBreachAudio();
+      return;
+    }
+    if (!audioEnabled) return;
+    if (breachPhase === 'cover_open') {
+      labAudio.playCoverLift();
+    } else if (breachPhase === 'sequence') {
+      labAudio.playBreachSequence();
+    }
+  }, [breachPhase, audioEnabled]);
 
   // Expose lightweight store handle for automated Playwright verification
   useEffect(() => {

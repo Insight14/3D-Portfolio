@@ -1,9 +1,10 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useLabStore } from '../store';
+import { BREACH_TIMINGS, useLabStore } from '../store';
 
 type ScientistRole = 'tube-tablet' | 'tube-clipboard' | 'console-scan' | 'console-notes';
+type FallPose = 'knees' | 'butt' | 'flat-back' | 'flat-front';
 
 interface Waypoint {
   pos: [number, number, number];
@@ -30,6 +31,8 @@ interface ScientistSpec {
   initialWait?: number;
   /** Is this the NPC who walks out through the door on a phone call ~1/min? */
   phoneWalker?: boolean;
+  /** Dramatic collapse pose triggered when the containment glass shatters */
+  fallPose: FallPose;
 }
 
 const SCIENTISTS: ScientistSpec[] = [
@@ -45,6 +48,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 1.0,
     phaseOffset: 0.4,
+    fallPose: 'knees',
     initialWait: 14,
     route: [
       { pos: [-3.35, 0, 1.95], lookAt: [0, 2.25, 0], dwell: 16, mode: 'observe' },
@@ -65,6 +69,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: false,
     heightScale: 1.03,
     phaseOffset: 2.1,
+    fallPose: 'butt',
     initialWait: 20,
     route: [
       { pos: [3.2, 0, -2.65], lookAt: [0, 2.25, 0], dwell: 18, mode: 'observe' },
@@ -85,6 +90,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 0.96,
     phaseOffset: 3.9,
+    fallPose: 'flat-back',
     initialWait: 28,
     route: [
       { pos: [-3.3, 0, -4.65], lookAt: [0, 2.25, 0], dwell: 20, mode: 'observe' },
@@ -104,6 +110,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 1.01,
     phaseOffset: 5.0,
+    fallPose: 'knees',
     phoneWalker: true,
     initialWait: 46,
     route: [
@@ -125,6 +132,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: false,
     heightScale: 0.98,
     phaseOffset: 1.3,
+    fallPose: 'flat-front',
   },
   {
     id: 'analyst-about',
@@ -138,6 +146,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: true,
     heightScale: 1.02,
     phaseOffset: 2.8,
+    fallPose: 'butt',
   },
   {
     id: 'analyst-projects',
@@ -151,6 +160,7 @@ const SCIENTISTS: ScientistSpec[] = [
     glasses: false,
     heightScale: 0.97,
     phaseOffset: 4.4,
+    fallPose: 'flat-back',
   },
 ];
 
@@ -164,8 +174,11 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
   const reducedMotion = useLabStore((s) => s.reducedMotion);
   const alarmActive = useLabStore((s) => s.alarmActive);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const breachPhase = useLabStore((s) => s.breachPhase);
+  const breachStartedAt = useLabStore((s) => s.breachStartedAt);
   const setDoorAutoOpen = useLabStore((s) => s.setDoorAutoOpen);
   const triggerPsychicPulse = useLabStore((s) => s.triggerPsychicPulse);
+  const isPanicking = overloadActive || breachPhase === 'sequence';
 
   const rootRef = useRef<THREE.Group>(null);
   const upperBodyRef = useRef<THREE.Group>(null);
@@ -201,11 +214,11 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
     const t = clock.elapsedTime + spec.phaseOffset;
     const speedMul = reducedMotion ? 0.12 : alarmActive ? 1.45 : 1.0;
 
-    // Panic override during 3-second psychic overload!
+    // Panic override during psychic overload OR emergency containment breach!
     panicBlendRef.current = THREE.MathUtils.lerp(
       panicBlendRef.current,
-      overloadActive ? 1 : 0,
-      Math.min(1, delta * (overloadActive ? 10 : 4.5))
+      isPanicking ? 1 : 0,
+      Math.min(1, delta * (isPanicking ? 10 : 4.5))
     );
     const p = panicBlendRef.current;
 
@@ -213,7 +226,7 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
     let walking = false;
 
     // Advance calm waypoint patrol/chat/phone-call route
-    if (spec.route && spec.route.length > 0 && !reducedMotion && !overloadActive) {
+    if (spec.route && spec.route.length > 0 && !reducedMotion && !isPanicking) {
       const wp = spec.route[routeIdxRef.current];
       currentMode = wp.mode;
       const targetPos = new THREE.Vector3(...wp.pos);
@@ -290,22 +303,95 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
     const chatting = currentMode === 'chat' && !walking;
 
     if (phoneRef.current) {
-      phoneRef.current.visible = onPhone && !overloadActive;
+      phoneRef.current.visible = onPhone && !isPanicking;
     }
 
     if (rootRef.current) {
       rootRef.current.position.copy(posRef.current);
       rootRef.current.rotation.y = yawRef.current;
+      rootRef.current.rotation.x = 0;
+      rootRef.current.rotation.z = 0;
+    }
+
+    // === KNOCKDOWN / COLLAPSE POSES when containment glass shatters at SHATTER_AT (6.0s)! ===
+    const breachT =
+      breachPhase === 'sequence' && breachStartedAt > 0
+        ? (performance.now() - breachStartedAt) / 1000
+        : -1;
+    const isKnockedDown = breachT >= BREACH_TIMINGS.SHATTER_AT;
+
+    if (isKnockedDown && rootRef.current && upperBodyRef.current && headRef.current && leftLegRef.current && rightLegRef.current && leftArmRef.current && rightArmRef.current) {
+      const fRaw = THREE.MathUtils.clamp((breachT - BREACH_TIMINGS.SHATTER_AT) / 0.52, 0, 1);
+      const f = 1 - Math.pow(1 - fRaw, 3); // snappy ease-out collapse
+
+      // Subtle shockwave knockback away from the shattered tube center [0, 0]
+      const awayX = posRef.current.x;
+      const awayZ = posRef.current.z;
+      const awayLen = Math.max(0.01, Math.hypot(awayX, awayZ));
+      const knock = f * 0.42;
+      rootRef.current.position.x = posRef.current.x + (awayX / awayLen) * knock;
+      rootRef.current.position.z = posRef.current.z + (awayZ / awayLen) * knock;
+
+      if (spec.fallPose === 'knees') {
+        rootRef.current.position.y = THREE.MathUtils.lerp(0, -0.58, f);
+        rootRef.current.rotation.x = THREE.MathUtils.lerp(0, 0.14, f);
+        leftLegRef.current.rotation.x = THREE.MathUtils.lerp(0, 1.48, f);
+        rightLegRef.current.rotation.x = THREE.MathUtils.lerp(0, 1.48, f);
+        upperBodyRef.current.position.y = 0.96;
+        upperBodyRef.current.rotation.x = THREE.MathUtils.lerp(0, 0.25, f);
+        upperBodyRef.current.rotation.z = Math.sin(t * 14) * 0.03 * f;
+        headRef.current.rotation.set(0.32 * f, Math.sin(t * 10) * 0.14 * f, 0);
+        // Hands shielding head while crouching on knees
+        leftArmRef.current.rotation.set(-2.5 * f, 0, -0.45 * f);
+        rightArmRef.current.rotation.set(-2.5 * f, 0, 0.45 * f);
+      } else if (spec.fallPose === 'butt') {
+        rootRef.current.position.y = THREE.MathUtils.lerp(0, -0.68, f);
+        rootRef.current.rotation.x = THREE.MathUtils.lerp(0, -0.26, f);
+        leftLegRef.current.rotation.x = THREE.MathUtils.lerp(0, -1.32, f);
+        rightLegRef.current.rotation.x = THREE.MathUtils.lerp(0, -1.24, f);
+        leftLegRef.current.rotation.z = THREE.MathUtils.lerp(0, -0.14, f);
+        rightLegRef.current.rotation.z = THREE.MathUtils.lerp(0, 0.14, f);
+        upperBodyRef.current.position.y = 0.96;
+        upperBodyRef.current.rotation.x = THREE.MathUtils.lerp(0, -0.16, f);
+        upperBodyRef.current.rotation.z = Math.sin(t * 8) * 0.025 * f;
+        headRef.current.rotation.set(-0.22 * f, Math.sin(t * 9) * 0.1 * f, 0);
+        // Arms braced behind/outward on floor
+        leftArmRef.current.rotation.set(0.55 * f, 0, -0.35 * f);
+        rightArmRef.current.rotation.set(0.55 * f, 0, 0.35 * f);
+      } else if (spec.fallPose === 'flat-back') {
+        rootRef.current.position.y = THREE.MathUtils.lerp(0, 0.18, f);
+        rootRef.current.rotation.x = THREE.MathUtils.lerp(0, -Math.PI / 2, f);
+        leftLegRef.current.rotation.set(0, 0, -0.14 * f);
+        rightLegRef.current.rotation.set(0, 0, 0.16 * f);
+        upperBodyRef.current.position.y = 0.96;
+        upperBodyRef.current.rotation.set(0, 0, 0);
+        headRef.current.rotation.set(0, 0.25 * f, 0.12 * f);
+        leftArmRef.current.rotation.set(-0.25 * f, 0, -0.95 * f);
+        rightArmRef.current.rotation.set(-0.25 * f, 0, 0.95 * f);
+      } else {
+        // 'flat-front' prone face-down
+        rootRef.current.position.y = THREE.MathUtils.lerp(0, 0.18, f);
+        rootRef.current.rotation.x = THREE.MathUtils.lerp(0, Math.PI / 2, f);
+        leftLegRef.current.rotation.set(0, 0, -0.1 * f);
+        rightLegRef.current.rotation.set(0, 0, 0.1 * f);
+        upperBodyRef.current.position.y = 0.96;
+        upperBodyRef.current.rotation.set(0, 0, 0);
+        headRef.current.rotation.set(-0.25 * f, -0.35 * f, 0);
+        leftArmRef.current.rotation.set(-2.3 * f, 0, -0.42 * f);
+        rightArmRef.current.rotation.set(-2.2 * f, 0, 0.42 * f);
+      }
+      return;
     }
 
     // Leg swing stride when walking
-    const stride = walking && !overloadActive ? Math.sin(t * 6.5) * 0.42 : 0;
+    const stride = walking && !isPanicking ? Math.sin(t * 6.5) * 0.42 : 0;
     if (leftLegRef.current) {
       leftLegRef.current.rotation.x = THREE.MathUtils.lerp(
         leftLegRef.current.rotation.x,
         stride,
         Math.min(1, delta * 10)
       );
+      leftLegRef.current.rotation.z = 0;
     }
     if (rightLegRef.current) {
       rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
@@ -313,6 +399,7 @@ function ScientistNPC({ spec }: { spec: ScientistSpec }) {
         -stride,
         Math.min(1, delta * 10)
       );
+      rightLegRef.current.rotation.z = 0;
     }
 
     if (upperBodyRef.current) {

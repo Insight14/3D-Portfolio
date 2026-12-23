@@ -92,6 +92,8 @@ export function CyberTower() {
   const reducedMotion = useLabStore((s) => s.reducedMotion);
   const alarmActive = useLabStore((s) => s.alarmActive);
   const overloadActive = useLabStore((s) => s.overloadActive);
+  const breachPhase = useLabStore((s) => s.breachPhase);
+  const isDamaged = breachPhase === 'sequence' || breachPhase === 'closed';
 
   const facadeTex = useMemo(() => createTowerFacadeTexture(), []);
   const energyMat = useMemo(
@@ -124,7 +126,11 @@ export function CyberTower() {
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     energyMat.uniforms.uTime.value = reducedMotion ? 0 : t;
-    if (overloadActive) {
+    if (isDamaged) {
+      const flicker = Math.sin(t * 28.0) > -0.2 ? 1.0 : 0.3;
+      energyMat.uniforms.uColorA.value.set(flicker > 0.5 ? '#c868ff' : '#331244');
+      energyMat.uniforms.uColorB.value.set('#ff6a38');
+    } else if (overloadActive) {
       energyMat.uniforms.uColorA.value.set('#38aaff');
       energyMat.uniforms.uColorB.value.set('#c46eff');
     } else if (alarmActive) {
@@ -144,7 +150,7 @@ export function CyberTower() {
   const height = 22.0;
   const w = 13.5;
   const d = 10.5;
-  const accent = overloadActive ? '#b86eff' : alarmActive ? '#ff3444' : '#46e6ff';
+  const accent = isDamaged ? '#c066ff' : overloadActive ? '#b86eff' : alarmActive ? '#ff3444' : '#46e6ff';
 
   return (
     <group name="cyber-sr-skyscraper" position={[0, baseY, 1.5]}>
@@ -246,16 +252,18 @@ export function CyberTower() {
           <boxGeometry args={[7.4, 3.05, 0.24]} />
           <meshBasicMaterial color="#182a3d" fog={false} />
         </mesh>
-        {/* Glowing interior lab silhouette visible from outside! */}
+        {/* Glowing interior lab silhouette visible from outside (or blown-out purple/amber after blast!) */}
         <mesh position={[0, 0, 0.14]}>
           <planeGeometry args={[6.8, 2.48]} />
-          <meshBasicMaterial color="#0b3b52" toneMapped={false} fog={false} />
+          <meshBasicMaterial color={isDamaged ? '#2b093d' : '#0b3b52'} toneMapped={false} fog={false} />
         </mesh>
-        {/* Faint glowing Mewtwo containment tube inside the penthouse lab window */}
-        <mesh position={[0, -0.05, 0.16]}>
-          <planeGeometry args={[0.92, 2.1]} />
-          <meshBasicMaterial color={accent} toneMapped={false} fog={false} transparent opacity={0.85} />
-        </mesh>
+        {/* Faint glowing Mewtwo containment tube inside the penthouse lab window (gone after blast!) */}
+        {!isDamaged && (
+          <mesh position={[0, -0.05, 0.16]}>
+            <planeGeometry args={[0.92, 2.1]} />
+            <meshBasicMaterial color={accent} toneMapped={false} fog={false} transparent opacity={0.85} />
+          </mesh>
+        )}
         {/* Horizontal lab ceiling light reflection lines */}
         <mesh position={[0, 1.05, 0.16]}>
           <planeGeometry args={[6.5, 0.12]} />

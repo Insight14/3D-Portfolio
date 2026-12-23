@@ -10,6 +10,21 @@ export function isPanelId(value: string): value is PanelId {
 
 export type IntroState = 'loading' | 'reveal' | 'done';
 
+export type BreachPhase = 'idle' | 'cover_open' | 'sequence' | 'closed';
+
+/** Synchronized timestamps (seconds) for the emergency red-button containment breach finale */
+export const BREACH_TIMINGS = {
+  SHATTER_AT: 6.0, // Glass completely shatters & Mewtwo's armor blasts off
+  EYES_OPEN_AT: 6.35, // Mewtwo's eyes visibly open
+  EYES_GLOW_AT: 9.0, // 3 seconds after glass break/armor blast, eyes flare intensely
+  BUBBLE_START_AT: 9.15, // Purple electric-psychic bubble forms & builds power
+  BLAST_AT: 14.2, // Entire room & building supernova detonation
+  EXTERIOR_AT: 14.95, // Cut outside behind blast flash to exploding SR Tower + Dallas skyline
+  ESCAPE_START_AT: 15.75, // Mewtwo bursts out of shattered window & flies into Downtown Dallas
+  FADE_OUT_AT: 21.0, // Fade to black & transmit final signal
+  CLOSE_AT: 23.0, // Attempt window.close() & lock into terminated screen
+} as const;
+
 interface LabStore {
   activePanel: PanelId | null;
   panelArrived: boolean;
@@ -23,6 +38,9 @@ interface LabStore {
   psychicPulse: number;
   overloadActive: boolean;
   overloadStartedAt: number;
+  breachPhase: BreachPhase;
+  breachStartedAt: number;
+  hoveredEmergencyBtn: boolean;
   audioEnabled: boolean;
   isLowEnd: boolean;
   reducedMotion: boolean;
@@ -42,6 +60,10 @@ interface LabStore {
   triggerPsychicPulse: () => void;
   registerTubeClick: () => void;
   endOverload: () => void;
+  setHoveredEmergencyBtn: (hovered: boolean) => void;
+  clickEmergencyButton: () => void;
+  setBreachPhase: (phase: BreachPhase) => void;
+  resetBreach: () => void;
   toggleAudio: () => void;
   setWebglError: (err: boolean) => void;
   setDebugOpen: (open: boolean) => void;
@@ -77,7 +99,10 @@ export const useLabStore = create<LabStore>((set, get) => ({
   psychicPulse: 0,
   overloadActive: false,
   overloadStartedAt: 0,
-  audioEnabled: false,
+  breachPhase: 'idle',
+  breachStartedAt: 0,
+  hoveredEmergencyBtn: false,
+  audioEnabled: true,
   isLowEnd: detectLowEnd(),
   reducedMotion: detectReducedMotion(),
   webglError: false,
@@ -141,6 +166,39 @@ export const useLabStore = create<LabStore>((set, get) => ({
       overloadResetTimer = null;
     }
     set({ overloadActive: false, overloadStartedAt: 0 });
+  },
+  setHoveredEmergencyBtn: (hoveredEmergencyBtn) => set({ hoveredEmergencyBtn }),
+  clickEmergencyButton: () => {
+    const { breachPhase, endOverload } = get();
+    if (breachPhase === 'idle') {
+      // First click lifts the protective hinged glass cover
+      set({ breachPhase: 'cover_open' });
+    } else if (breachPhase === 'cover_open') {
+      // Second click presses the armed red button & initiates full containment breach!
+      endOverload();
+      set({
+        breachPhase: 'sequence',
+        breachStartedAt: performance.now(),
+        activePanel: null,
+        panelArrived: false,
+        windowView: false,
+        hoveredWindow: false,
+        hoveredPanel: null,
+        hoveredEmergencyBtn: false,
+        alarmActive: true,
+      });
+    }
+  },
+  setBreachPhase: (breachPhase) => set({ breachPhase }),
+  resetBreach: () => {
+    set({
+      breachPhase: 'idle',
+      breachStartedAt: 0,
+      alarmActive: false,
+      hoveredEmergencyBtn: false,
+      activePanel: null,
+      windowView: false,
+    });
   },
   toggleAudio: () => set((s) => ({ audioEnabled: !s.audioEnabled })),
   setWebglError: (webglError) => set({ webglError }),
